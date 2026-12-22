@@ -1,0 +1,42 @@
+# Authors
+
+TWILL 的设计、实现、测试与文档由以下贡献者完成。
+
+## 维护者
+
+- **Laevatain** — 项目所有者与维护者
+  - GitHub: [@Leiwanting](https://github.com/Leiwanting)
+  - Gitee: [@laevataina](https://gitee.com/laevataina)
+
+## AI 协作
+
+本项目在迭代过程中使用了 AI 助手参与设计推演、代码实现、测试编写与密码分析核验：
+
+- **Claude**（Anthropic）— v0.11.8.1 测试套件（t01~t08）、真实 cache 攻击 C 目标、
+  故障注入 DFA 求解、v0.11.9.0 P 层恒时化实现与验证
+- **元宝 Hy4 专家模式**（腾讯）— v0.11.0 ~ v0.11.8.1 的算法迭代、对抗核验与侧信道套件
+
+AI 参与的产出均经过实测核验；关键安全结论（侧信道泄漏量、DFA 恢复能力、恒时化效果）
+均以可复现脚本与原始输出留档，见 `docs/`。
+
+## 第三方对抗核验
+
+各版本的第三方对抗核验报告与收口记录见：
+
+- `docs/TWILL_v9.1对抗修复核验.md`
+- `docs/TWILL_v9.2完整包对抗核验收口.md`
+- `docs/TWILL_v10.1对抗核验收口.md`
+- `docs/TWILL_v10.2对抗核验收口.md`
+- `docs/TWILL_v10.3对抗核验收口.md`
+- `docs/TEST_REPORT_v0.11.8.1.md`
+- `docs/TEST_REPORT_addendum.md`
+
+## 致谢
+
+- AES / Rijndael 设计团队 — SPN 结构与宽轨迹策略的公开理论
+- NIST SHA-3 竞赛参赛设计 — 置换层与线性层分离的工程范式
+- 密码分析社区在 ePrint / ToSC / FSE 上公开的方法学
+
+## 贡献
+
+见 `CONTRIBUTING.md`。提交前请阅读 `SECURITY.md` 了解安全问题的报告方式。

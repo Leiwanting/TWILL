@@ -16,7 +16,7 @@ P 层   轮相关动态 PBox + 16×16 Cauchy MDS（分支数 17）
 
 **v0.11.9.0** — P 层恒时化，消除 v0.11.8.1 实测确认的秘密索引泄漏。算法、KAT、分组数值、AEAD 接口全部未变。
 
-发布说明见 [`docs/TWLL_v0.11.9.0_ReleaseNotes.md`](docs/TWILL_v0.11.9.0_ReleaseNotes.md)，
+发布说明见 [`docs/TWILL_v0.11.9.0_ReleaseNotes.md`](docs/TWILL_v0.11.9.0_ReleaseNotes.md)，
 测试报告见 [`docs/TEST_REPORT_v0.11.8.1.md`](docs/TEST_REPORT_v0.11.8.1.md)
 与 [`docs/TEST_REPORT_addendum.md`](docs/TEST_REPORT_addendum.md)。
 
@@ -62,9 +62,19 @@ v0.11.9.0 把 P 层拆成两个无秘密索引的步骤：
 ```
 src/      核心实现（twill.py 主实现；twill.c 为冻结于 v0.11.2 的 LEGACY C 端）
 tests/    包内既有测试与分析脚本
-tools/    本次测试套件（t01~t07）+ 侧信道探针源码
-docs/     规格、清单、变更日志、各版本核验收口、测试原始输出
+tools/    本次测试套件（t01~t08）+ 侧信道探针源码
+docs/     规格、清单、变更日志、各版本核验收口、测试原始输出、升级选项
 ```
+
+社区与治理文档：
+
+| 文件 | 内容 |
+|---|---|
+| [`AUTHORS`](AUTHORS) | 贡献者与致谢 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南 |
+| [`SECURITY.md`](SECURITY.md) | 安全策略、已知问题、报告渠道 |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | 行为准则（含密码学项目的额外要求）|
+| [`docs/UPGRADE_OPTIONS.md`](docs/UPGRADE_OPTIONS.md) | **升级选项清单（A~L，只列不改）** |
 
 ## 快速开始
 
