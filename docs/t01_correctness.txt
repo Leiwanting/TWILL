@@ -1,0 +1,67 @@
+========================================================================================
+TWILL v0.11.8.1 · T01 正确性与 AEAD 契约测试
+========================================================================================
+
+### 1. 固化 KAT 重放（twill_kat.txt 权威）
+  PASS  分组 KAT K=0000000000000000..  [got=4631A1A2C2EF9E038601B998006D64E2]
+  PASS  分组逆 KAT K=0000000000000000..
+  PASS  分组 KAT K=123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF..  [got=0D58F23DE498B89D42CACADB9C200970]
+  PASS  分组逆 KAT K=123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF..
+  PASS  分组 KAT K=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..  [got=91FD459B6E29D9EBFB4DA5E2B1C118FB]
+  PASS  分组逆 KAT K=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..
+  PASS  分组 KAT K=CAFEBABEDEADBEEF0123456789ABCDEFCAFEBABEDEADBEEF0123456789ABCDEF..  [got=668568D12AF9B891078771DF75EC7D1E]
+  PASS  分组逆 KAT K=CAFEBABEDEADBEEF0123456789ABCDEFCAFEBABEDEADBEEF0123456789ABCDEF..
+  PASS  CTR keystream KAT
+  PASS  CTR apply KAT
+  PASS  AEAD sealed KAT
+  PASS  AEAD open KAT
+
+### 2. 裸分组往返 + 三条后端等价（默认恒时查表 / bitsliced / ISW d=1,d=2）
+  PASS  随机 300 组加解密往返  [不一致=0]
+  PASS  bitsliced 8 路逐块等价
+  PASS  ISW d=1 / d=2 掩码逐块等价  [不一致=0]
+  PASS  ISW 用 CSPRNG 默认 rng 等价
+  PASS  减轮 R=1/2/3/5/8/16 往返一致  [不一致=0]
+
+### 3. AEAD 长度边界往返
+  PASS  长度 0/1/15/16/17/31/32/33/…/8191/8192 往返  [异常=[]]
+
+### 4. 篡改矩阵：逐字节逐比特翻转必须 100% 拒绝且错误信息统一
+  PASS  密文+tag 逐字节逐比特篡改全拒  [336/336]
+  PASS  认证失败错误信息唯一（无区分泄漏）  [{'认证失败：tag 不匹配'}]
+  PASS  aad 追加 1 字节 被拒绝
+  PASS  aad 删 1 字节 被拒绝
+  PASS  aad 交换 被拒绝
+  PASS  sealed 长度 < TAG_LEN 被拒绝  [认证失败：tag 不匹配]
+
+### 5. 域分离 / 绑定性
+  PASS  aad='' 与 aad='\x00' 域分离
+  PASS  aad/pt 交换不产生同 tag
+  PASS  长度前缀消除 (aad,pt) 切分歧义
+  PASS  密钥单比特翻转改变 sealed
+  PASS  nonce 单比特翻转改变 sealed
+
+### 6. nonce 语义（SIV 误用抵抗）
+  PASS  同 nonce 同明文幂等
+  PASS  同 nonce 不同明文：ct1^ct2 ≠ p1^p2（SIV 合成 IV 生效）  [ct_xor=223ee41b pt_xor=03030303]
+  PASS  同 nonce 不同明文：tag 不同
+  PASS  对照：裸 CTR nonce 重用直接泄露 p1^p2
+
+### 7. 非法输入拒绝
+  PASS  nonce 长度 ≠ 12 全部拒绝  [放行=[]]
+  PASS  CTR 块数 > 2^32 被拒绝（不回绕）
+  PASS  SIV 计数器 128-bit 上溢被拒绝
+  PASS  seal 层 SIV_MAX_BLOCKS 闸门生效
+
+### 8. 动态层结构不变量（17 轮派生排列 / 动态盒）
+  PASS  6 密钥 × 17 轮派生排列全部单 16-循环  [违规=0]
+  PASS  6 密钥 × 17 轮派生排列全部列完备  [违规=0]
+  PASS  每密钥 17 轮排列互异  [重复密钥=0]
+  PASS  无恒等排列  [命中=0]
+  PASS  派生排列不等于静态 PBOX  [命中=0]
+  PASS  3 密钥 × 16 轮 × 2 盒 = 96 张动态盒全部双射  [非双射=0]
+  PASS  同轮两盒互异  [相同=0]
+
+----------------------------------------------------------------------------------------
+T01 结论：全部通过
+----------------------------------------------------------------------------------------
