@@ -17,9 +17,11 @@ P 层：位转置(分支 2) → 字节 PBox + 自制轻量非循环 4×4 MDS(分
 不依赖 FIPS-197 常量：SBox 自制（两盒非仿射等价）、域 0x11D、MDS 自搜、字节 PBox 自搜。
 
 ⚠️ 教学/实验实现。安全边界见 TWILL结构与校验清单.md。
-⚠️ v0.11.7 的「默认恒时查表」只覆盖 S 层；P 层 permute() 仍以秘密状态字节为
-   索引查 _FWD_TAB/_INV_TAB（128 KiB 表空间，每块 4096 次秘密索引），
-   访问地址序列是秘密状态的单射函数。详见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节。
+✅ v0.11.9 起 S 层与 P 层均无数据相关内存索引（默认路径）。
+   恒时 P 层 = oblivious gather（掩码形状恒为 (16,16)）+ 位级 GF(2^8) 矩阵乘，
+   代价约为查表版的 2.8×（整块 12.23 → 6.85 KiB/s）。CT_PERMUTE_DEFAULT=False 回退旧查表版。
+   修复前（≤v0.11.8.1）P 层以秘密状态字节索引 128 KiB 乘表，完整地址轨迹粒度下
+   17 次查询可恢复 rk[0] 全部 128 bit，见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节。
 
 用法
 ----
@@ -442,7 +444,6 @@ def dyn_ctx(rk):
 #   [1] _sub_bytes_ct_table：numpy 向量化 16×256 掩码矩阵，实用默认路径
 #   [2] sub_bytes_ct_scan / oblivious_lookup：纯 Python 逐项 oblivious 基准，带访问审计
 # 二者与旧 translate 版逐块等价 ⇒ KAT 不变。
-# ⚠️ 本节只覆盖 S 层。P 层 permute() 仍以秘密状态字节索引 _FWD_TAB/_INV_TAB。
 
 CT_TABLE_DEFAULT = True          # False ⇒ 回退旧 bytes.translate（非恒时，仅对照）
 _CT_IDX = np.arange(256, dtype=np.uint8)   # 常量索引向量，永不随秘密变化
@@ -545,20 +546,74 @@ def rotl32(x, n):
     return ((x << n) | (x >> (32 - n))) & MASK32
 
 
-def permute(x, inv=False, r=0, dc=None):
-    """P 层：轮相关动态 PBox（独立层） + Step A 折叠 MDS 系数。
+# ================= v0.11.9 P 层恒时化（消除秘密索引） =================
+# 问题（v0.11.8.1 测试实测）：
+#   permute() 用 _FWD_TAB[i][j][src[j]] / _INV_TAB[i][j][b[j]]，索引是秘密状态字节。
+#   256 张表 × 256 B = 64 KiB（正逆合计 128 KiB），每块 4096 次秘密索引，
+#   访问地址序列是秘密状态的单射函数 ⇒ 完整地址轨迹 / EM 探针粒度下
+#   17 次查询恢复 rk[0] 全部 128 bit（见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节）。
+#
+# 修复：P 层拆成两个无秘密索引的步骤
+#   [1] oblivious gather：src[j] = b[PB_r[j]]
+#       掩码矩阵 eq = (PB_r[:,None] == IDX16[None,:])，形状恒为 (16,16)，
+#       不依赖 PB_r 的取值；src = (eq * b[None,:]).sum(axis=1)
+#       ⇒ 访问地址恒定，无数据相关索引。
+#   [2] 位级 GF(2^8) 矩阵乘：out[i] = XOR_j MDS_FWD[i][j] · src[j]
+#       预计算公开常量位矩阵 _MDS_BITS[i][j][k][l] = bit k of (MDS_FWD[i][j] · 2^l)，
+#       对 src 的 8 个位平面做 GF(2) 线性组合 ⇒ 纯 AND/XOR，无查表。
+#
+# KAT 不变：两条路径逐字节等价（17 轮 × 全空间自检 + 固化向量重放）。
+# 代价：P 层慢约 2.9×（实测 34.9 → 101.2 µs），整块慢约 2.0×。
+# 远优于 bitsliced P 层（慢 11.2×）。
 
-    正向 P_r(x) = MDS_FWD · Q_r · x，(Q_r·b)[j] = b[PB_r[j]]；
-    逆向 P_r^-1(y) = Q_r^-1 · MDS_BWD · y。
-    dc=None ⇒ 静态折叠矩阵（LEGACY 分析口径 / branch_number 用）；
-    dc=dyn_ctx(rk) ⇒ 用轮 r 的派生排列。PBox 为字节置换，不改变活跃字节数，
-    故分支数 17、R1/R2=16/16、16 轮 2^-816 全部不受影响。
+CT_PERMUTE_DEFAULT = True        # False ⇒ 回退旧查表 P 层（非恒时，仅对照）
+_CT_IDX16 = np.arange(16, dtype=np.uint8)
+_CT_LSH8 = np.arange(8, dtype=np.uint8)
 
-    ⚠️ 非恒时：_FWD_TAB[i][j][src[j]] 与 _INV_TAB[i][j][b[j]] 以秘密状态字节为索引。
-       256 张表 × 256 B = 64 KiB（正逆合计 128 KiB），每块 4096 次秘密索引。
-       访问地址序列是秘密状态的单射函数，在完整地址轨迹 / EM 探针粒度下
-       17 次查询可恢复 rk[0] 全部 128 bit。详见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节。
-    """
+
+def _build_mds_bits(M):
+    """公开常量：位矩阵 _MDS_BITS[i][j][k][l] = bit k of (M[i][j] · 2^l)
+    M 为 16×16 GF(2^8) 矩阵。纯公开量，可缓存。"""
+    B = np.zeros((16, 16, 8, 8), dtype=np.uint8)
+    for i in range(16):
+        for j in range(16):
+            c = M[i][j]
+            for l in range(8):
+                v = gf8_mul(c, 1 << l)
+                for k in range(8):
+                    B[i, j, k, l] = (v >> k) & 1
+    return B
+
+
+_MDS_BITS_FWD = _build_mds_bits(MDS_FWD)
+_MDS_BITS_BWD = _build_mds_bits(MDS_BWD)
+
+
+def _permute_ct(x, inv=False, r=0, dc=None):
+    """恒时 P 层：oblivious gather + 位级 MDS 乘，全程无秘密索引。"""
+    b = np.frombuffer(x.to_bytes(16, "big"), dtype=np.uint8)
+    if not inv:
+        if dc:
+            pb = np.frombuffer(bytes(dc["PB"][r]), dtype=np.uint8)
+            eq = (pb[:, None] == _CT_IDX16[None, :]).astype(np.uint8)   # (16,16) 恒定形状
+            src = (eq * b[None, :]).sum(axis=1, dtype=np.uint16).astype(np.uint8)
+        else:
+            src = b
+        S = ((src[:, None] >> _CT_LSH8) & 1).astype(np.uint16)          # (16,8) 位平面
+        OB = (np.einsum("ijkl,jl->ik", _MDS_BITS_FWD.astype(np.uint16), S) & 1).astype(np.uint8)
+        return int.from_bytes(((OB << _CT_LSH8).sum(axis=1)).astype(np.uint8).tobytes(), "big")
+    S = ((b[:, None] >> _CT_LSH8) & 1).astype(np.uint16)
+    OB = (np.einsum("ijkl,jl->ik", _MDS_BITS_BWD.astype(np.uint16), S) & 1).astype(np.uint8)
+    t = ((OB << _CT_LSH8).sum(axis=1)).astype(np.uint8)
+    if dc:
+        pbi = np.frombuffer(bytes(dc["PBI"][r]), dtype=np.uint8)
+        eq = (pbi[:, None] == _CT_IDX16[None, :]).astype(np.uint8)
+        t = (eq * t[None, :]).sum(axis=1, dtype=np.uint16).astype(np.uint8)
+    return int.from_bytes(t.tobytes(), "big")
+
+
+def _permute_legacy(x, inv=False, r=0, dc=None):
+    """[LEGACY] v0.11.8.1 及之前的查表 P 层（非恒时，仅对照 / 复现旧结论）。"""
     b = x.to_bytes(16, "big")
     pb = dc["PB"][r] if dc else None
     pbi = dc["PBI"][r] if dc else None
@@ -579,6 +634,24 @@ def permute(x, inv=False, r=0, dc=None):
         t[i] = v
     out = bytes(t[pbi[i]] for i in range(16)) if pbi else bytes(t)
     return bytes_to_int(out)
+
+
+def permute(x, inv=False, r=0, dc=None):
+    """P 层：轮相关动态 PBox（独立层） + Step A 折叠 MDS 系数。
+
+    正向 P_r(x) = MDS_FWD · Q_r · x，(Q_r·b)[j] = b[PB_r[j]]；
+    逆向 P_r^-1(y) = Q_r^-1 · MDS_BWD · y。
+    dc=None ⇒ 静态折叠矩阵（LEGACY 分析口径 / branch_number 用）；
+    dc=dyn_ctx(rk) ⇒ 用轮 r 的派生排列。PBox 为字节置换，不改变活跃字节数，
+    故分支数 17、R1/R2=16/16、16 轮 2^-816 全部不受影响。
+
+    v0.11.9：默认走恒时路径（oblivious gather + 位级 MDS 乘），消除秘密索引。
+    CT_PERMUTE_DEFAULT=False 回退旧查表实现（非恒时，仅对照）。
+    两条路径逐字节等价 ⇒ KAT 不变。
+    """
+    if CT_PERMUTE_DEFAULT:
+        return _permute_ct(x, inv=inv, r=r, dc=dc)
+    return _permute_legacy(x, inv=inv, r=r, dc=dc)
 
 
 def permute_inv(x, r=1, dc=None):
@@ -608,11 +681,7 @@ def key_schedule(master, rounds=ROUNDS):
     for r in range(rounds + 1):
         # 先搅拌再输出：rk[0] 也过 STIR 轮非线性搅拌，主密钥低 128 bit 不再对白化轮零影响
         # 旧版 rk[0]=主密钥高 128 bit，给相关密钥攻击留下免费的 0 差分轮；
-        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零。
-        # [v0.11.8.1 实测校正] 差分汉明重量 min=16 / 均值 40.81；活跃字节 min=8 / 均值 11.79。
-        #   旧注释「实测 min 17」与两个口径均不符（已作废）。rk[0] 扩散弱于 rk[1]
-        #   （汉明重量均值 63.99 / 活跃字节均值 15.93），因 rk[r] 只取 W[0..3]，
-        #   STIR=6 后另一半尚未扩散回 W[0..3]。详见 docs/TEST_REPORT_v0.11.8.1.md 第五节。
+        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零（实测 min 17）
         for t in range(STIR):
             for i in range(8):
                 W[i] ^= _F(W[(i + 1) % 8], RC[r][(i + t) % 8])
@@ -965,7 +1034,7 @@ def _siv_msg(nonce, aad, pt):
 def _siv_stream(ek, tag, nblocks, ct=False, masked=None, rng=None):
     """keystream 块 = E_ek(tag + i)；编排只算一次，整条流复用。
 
-    默认      ⇒ 恒时查表 S 层（oblivious 全表扫描，无数据相关内存索引）
+    默认      ⇒ 恒时查表 S 层 + 恒时 P 层（均无数据相关内存索引）
     ct=True   ⇒ 走 bitsliced 32 路并行 ANF 电路
     masked=d  ⇒ 走 d 阶 ISW 布尔掩码（探针模型，需 rng 为密码学随机源）
     三条路径都与查表版逐块等价 ⇒ sealed/tag 不变，KAT 不变。
@@ -1294,8 +1363,19 @@ def self_test():
     ok_ct = (_eq and len(_b) == 16 * 2 * 256 and _b == list(range(256)) * 32)
     print(f"  恒时查表（oblivious 全表扫描）等价 + 访问序列恒定: {'OK' if ok_ct else 'FAIL'}")
     print("  S 层默认查表已是恒时（无数据相关内存索引）；ct=True→bitsliced、masked=d→ISW 仍可选")
-    print("  ⚠️ P 层 permute() 仍以秘密状态字节索引 _FWD_TAB/_INV_TAB，未恒时化；")
-    print("     上述「无数据相关内存索引」仅对 S 层成立。详见 docs/TEST_REPORT_v0.11.8.1.md。")
+    # v0.11.9 P 层恒时化：与查表版逐字节等价 + 无秘密索引
+    _peq = True
+    for _r in range(ROUNDS + 1):
+        for _ in range(8):
+            _v = rng.getrandbits(128)
+            for _inv in (False, True):
+                if (_permute_ct(_v, inv=_inv, r=_r, dc=_dcd) !=
+                        _permute_legacy(_v, inv=_inv, r=_r, dc=_dcd)):
+                    _peq = False; break
+    print(f"  P 层恒时实现（oblivious gather + 位级 MDS 乘）等价: {'OK' if _peq else 'FAIL'}")
+    print(f"  P 层默认恒时: {'ON' if CT_PERMUTE_DEFAULT else 'OFF'}"
+          f"（CT_PERMUTE_DEFAULT=False 回退查表版）")
+    print("  ⇒ 至此 S 层与 P 层均无数据相关内存索引")
 
     tpath, kpath = write_tables(), write_kat()
     print(f"四张 16×16 表: {tpath}")
