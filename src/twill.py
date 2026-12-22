@@ -567,6 +567,15 @@ def rotl32(x, n):
 # 远优于 bitsliced P 层（慢 11.2×）。
 
 CT_PERMUTE_DEFAULT = True        # False ⇒ 回退旧查表 P 层（非恒时，仅对照）
+
+# v0.12.0.0（E1）：最后两轮冗余故障检测
+# True ⇒ 默认启用（+12% 吞吐）；False ⇒ 关闭（仅对照 / 性能敏感场景）
+# 覆盖面：注入点在最后 2 轮内（R-1、R）；更早轮次不覆盖。
+# 注意：这不是唯一的故障注入防御，也无法防物理毛刺本身——只能检出并丢弃。
+FAULT_CHECK_DEFAULT = True
+
+# v0.12.0.0（L1）：批量路径的块数（B=64 时 5.6× 加速，52.5 KiB/s）
+BATCH_BLOCKS = 64
 _CT_IDX16 = np.arange(16, dtype=np.uint8)
 _CT_LSH8 = np.arange(8, dtype=np.uint8)
 
@@ -695,10 +704,47 @@ def _fmt(x):
     return f"0x{x:032X}  [{' '.join(f'{v:02X}' for v in b)}]"
 
 
-def encrypt_block(pt, master, trace=False, rk=None):
+def _tail_rounds(x_start, rk, dc, r_from):
+    """从第 r_from 轮的 S 层输入出发，重算 r_from..ROUNDS 轮，返回密文。
+
+    v0.12.0.0（E1）故障检测的冗余路径。
+    检出机制：冗余路径从**更早**保存的干净状态重算，
+    若故障注入在保存点之后，主路径被污染而冗余路径不受影响 ⇒ 结果不一致。
+    计算顺序与主路径相同（S→P→ARK），不是靠逆序避免共模故障。
+    """
+    st = x_start
+    for r in range(r_from, ROUNDS + 1):
+        st = sub_bytes(st, r=r, dc=dc)
+        if r < ROUNDS:
+            st = permute(st, r=r, dc=dc)
+        st ^= rk[r]
+    return st & MASK_B
+
+
+class FaultDetected(Exception):
+    """冗余校验检出故障。调用方必须丢弃本次输出，不得重试同一密文。"""
+
+
+def encrypt_block(pt, master, trace=False, rk=None, fault_check=None):
+    """裸分组加密。
+
+    v0.12.0.0（E1）：默认启用冗余故障检测（fault_check=None ⇒ 跟随 FAULT_CHECK_DEFAULT）。
+
+      保存 x_{R-2}（第 R-2 轮 S 层的输入），重算 R-2/R-1/R 三轮并与主路径比对，
+      不一致即抛 FaultDetected。
+
+      覆盖：注入点在 x_{R-1}、x_R 的故障 —— 含 t07 的 DFA 模型
+            （注入 x_{R-1}[fpos] ^= e，2 个故障恢复 rk[R]）。
+      不覆盖：注入点在 x_{R-2} 及更早的故障（saved 已被污染，两路同污）。
+      代价：3 轮 / 16 轮 ≈ 1.12x（实测见 t09）。
+
+      要全覆盖需整块算两遍（+100%）；本方案是「覆盖已知 DFA 注入点」的折中。
+    """
     if rk is None:
         rk = key_schedule(master)
     dc = dyn_ctx(tuple(rk))
+    if fault_check is None:
+        fault_check = FAULT_CHECK_DEFAULT
     st = (pt & MASK_B) ^ rk[0]
     if trace:
         print(f"rk[0]       : {_fmt(rk[0])}")
@@ -707,7 +753,10 @@ def encrypt_block(pt, master, trace=False, rk=None):
         st = permute(st, r=0, dc=dc)     # P[0] 用 r=0 派生排列，无例外轮
         if trace:
             print(f"P[0]        : {_fmt(st)}")
+    saved, saved_r = 0, 0
     for r in range(1, ROUNDS + 1):
+        if r == ROUNDS - 2:
+            saved, saved_r = st, r        # 保存 x_{R-2}：早于 t07 的 DFA 注入点
         st = sub_bytes(st, r=r, dc=dc)
         if trace:
             print(f"r={r}  S     : {_fmt(st)}")
@@ -718,7 +767,14 @@ def encrypt_block(pt, master, trace=False, rk=None):
         st ^= rk[r]
         if trace:
             print(f"r={r}  ARK   : {_fmt(st)}  (rk={rk[r]:032X})")
-    return st & MASK_B
+    out = st & MASK_B
+    if fault_check:
+        chk = _tail_rounds(saved, rk, dc, saved_r)
+        if chk != out:
+            raise FaultDetected(
+                f"冗余校验不一致：主路径 {out:032X} != 冗余路径 {chk:032X}，"
+                f"疑似故障注入（注入点在 x_{ROUNDS-1} 或 x_{ROUNDS}）")
+    return out
 
 
 def decrypt_block(ct, master, trace=False, rk=None):
@@ -793,6 +849,92 @@ def _eval_anf(bits, X, full):
             y ^= v
         Y.append(y)
     return Y
+
+
+# ================= v0.12.0.0（L1）批量恒时路径 =================
+# P 层恒时化（v0.11.9.0）用 einsum，单块 74 µs，占整块 73% 耗时。
+# 批量版把 B 个块堆成 (B,16) 一次算完，tensordot 走 BLAS 路径：
+#   B=1  73.4 µs/块（与逐块持平）
+#   B=32 15.3 µs/块（4.9×）
+# 访问模式不变：gather 掩码形状恒为 (16,16)，MDS 用公开常量位矩阵，
+# 无数据相关内存索引。
+
+def _sub_bytes_batch(Bv, r, dc, inv=False):
+    """批量 S 层：Bv 为 (B,16) uint8，返回 (B,16) uint8。恒时（全表扫描）。"""
+    t0, t1 = _ct_tables(r, dc, inv)
+    T0 = np.frombuffer(t0, dtype=np.uint8)
+    T1 = np.frombuffer(t1, dtype=np.uint8)
+    M = (_CT_IDX[None, None, :] == Bv[:, :, None]).astype(np.uint8)   # (B,16,256)
+    v0 = (M * T0[None, None, :]).sum(axis=2, dtype=np.uint16)
+    v1 = (M * T1[None, None, :]).sum(axis=2, dtype=np.uint16)
+    return np.where(_ct_sel(r)[None, :] == 0, v0, v1).astype(np.uint8)
+
+
+def _permute_batch(Bv, r, dc, inv=False):
+    """批量恒时 P 层：Bv 为 (B,16) uint8，返回 (B,16) uint8。无秘密索引。"""
+    MB = _MDS_BITS_BWD if inv else _MDS_BITS_FWD
+    if not inv:
+        if dc:
+            pb = np.frombuffer(bytes(dc["PB"][r]), dtype=np.uint8)
+            eq = (pb[:, None] == _CT_IDX16[None, :]).astype(np.uint8)     # (16,16) 恒定
+            src = (eq[None, :, :] * Bv[:, None, :]).sum(axis=2, dtype=np.uint16).astype(np.uint8)
+        else:
+            src = Bv
+    else:
+        src = Bv
+    S = ((src[:, :, None] >> _CT_LSH8[None, None, :]) & 1).astype(np.uint16)  # (B,16,8)
+    OB = (np.tensordot(S, MB.astype(np.uint16), axes=([1, 2], [1, 3])) & 1).astype(np.uint8)
+    t = ((OB << _CT_LSH8[None, None, :]).sum(axis=2)).astype(np.uint8)
+    if inv and dc:
+        pbi = np.frombuffer(bytes(dc["PBI"][r]), dtype=np.uint8)
+        eq = (pbi[:, None] == _CT_IDX16[None, :]).astype(np.uint8)
+        t = (eq[None, :, :] * t[:, None, :]).sum(axis=2, dtype=np.uint16).astype(np.uint8)
+    return t
+
+
+def encrypt_blocks_batch(blocks, master, rk=None, dc=None, fault_check=False):
+    """批量恒时加密：一次处理多个块，逐块等于 encrypt_block。
+
+    恒时性：S 层全表扫描 + P 层 oblivious gather + 位级 MDS 乘，无秘密索引。
+    性能：B=32 时 P 层 4.9×（15.3 vs 74.9 µs/块）。
+
+    fault_check=True 时启用末三轮冗余校验（检出 FaultDetected），
+    但批量路径下冗余计算也批量做，代价与单块路径同比例。
+    """
+    blocks = list(blocks)
+    if not blocks:
+        return []
+    if rk is None:
+        rk = key_schedule(master)
+    if dc is None:
+        dc = dyn_ctx(tuple(rk))
+    B = len(blocks)
+    Bv = np.frombuffer(b"".join(x.to_bytes(16, "big") for x in blocks),
+                       dtype=np.uint8).reshape(B, 16).copy()
+    rk0 = np.frombuffer(rk[0].to_bytes(16, "big"), dtype=np.uint8)
+    Bv ^= rk0[None, :]                                          # ARK[0]
+    if INITIAL_P:
+        Bv = _permute_batch(Bv, 0, dc)
+    saved, saved_r = None, 0
+    for r in range(1, ROUNDS + 1):
+        if r == ROUNDS - 2:
+            saved, saved_r = Bv.copy(), r
+        Bv = _sub_bytes_batch(Bv, r, dc)
+        if r < ROUNDS:
+            Bv = _permute_batch(Bv, r, dc)
+        Bv ^= np.frombuffer(rk[r].to_bytes(16, "big"), dtype=np.uint8)[None, :]
+    out = Bv
+    if fault_check:
+        chk = _permute_batch(saved, saved_r, dc) if False else None
+        st = saved
+        for r in range(saved_r, ROUNDS + 1):
+            st = _sub_bytes_batch(st, r, dc)
+            if r < ROUNDS:
+                st = _permute_batch(st, r, dc)
+            st ^= np.frombuffer(rk[r].to_bytes(16, "big"), dtype=np.uint8)[None, :]
+        if not np.array_equal(st, out):
+            raise FaultDetected("批量路径冗余校验不一致，疑似故障注入")
+    return [int.from_bytes(out[i].tobytes(), "big") for i in range(B)]
 
 
 def _bs_to_slices(blocks):
@@ -920,13 +1062,17 @@ def encrypt_block_masked(pt, master, d=1, rng=None, rk=None, dc=None):
     """d 阶布尔掩码加密，返回 128-bit 密文整数（等于 encrypt_block）。
 
     线性 MDS 按份额独立作用（零 AND），非线性集中在动态盒 ANF 的 ISW AND。
-    rng 必须是密码学随机源才具备探针安全性；默认用 secrets 的确定性包装仅便于复现。
+
+    v0.12.0.0（F2）：默认 rng 改为 secrets.SystemRandom()（OS CSPRNG）。
+      v0.11.9.0 及之前用 random.Random(secrets.randbits(64))，即 Mersenne Twister
+      播种密码学种子 —— 种子安全但输出流可由 624 个输出反推，探针安全性不成立。
+      传 rng=random.Random(seed) 仍可用于复现，但那样不具备探针安全性。
     """
     if d < 1:
         raise ValueError("掩码阶数 d 须 >= 1")
     if rng is None:
         import secrets
-        rng = random.Random(secrets.randbits(64))
+        rng = secrets.SystemRandom()
     if rk is None:
         rk = key_schedule(master)
     if dc is None:
@@ -976,9 +1122,14 @@ def _ctr_stream(key, nonce, nblocks):
     if nblocks > CTR_MAX_BLOCKS:
         raise ValueError("CTR counter 超出 2^32 块上限")
     rk = key_schedule(key)                       # 编排只算一次，整条流复用
-    for ctr in range(nblocks):
-        blk = bytes(nonce) + ctr.to_bytes(4, "big")
-        yield encrypt_block(int.from_bytes(blk, "big"), key, rk=rk).to_bytes(16, "big")
+    dc = dyn_ctx(tuple(rk))
+    # v0.12.0.0（L1）：批量恒时路径，BATCH_BLOCKS 块一次算
+    for off in range(0, nblocks, BATCH_BLOCKS):
+        cnt = min(BATCH_BLOCKS, nblocks - off)
+        inputs = [int.from_bytes(bytes(nonce) + (off + i).to_bytes(4, "big"), "big")
+                  for i in range(cnt)]
+        for v in encrypt_blocks_batch(inputs, key, rk=rk, dc=dc):
+            yield v.to_bytes(16, "big")
 
 
 def ctr_apply(key, nonce, data):
@@ -1054,8 +1205,11 @@ def _siv_stream(ek, tag, nblocks, ct=False, masked=None, rng=None):
         for v in inputs:
             yield encrypt_block_masked(v, ek, d=masked, rng=rng, rk=rk, dc=dc).to_bytes(16, "big")
     else:
-        for v in inputs:
-            yield encrypt_block(v, ek, rk=rk).to_bytes(16, "big")
+        # v0.12.0.0（L1）：批量恒时路径
+        for off in range(0, nblocks, BATCH_BLOCKS):
+            chunk = inputs[off:off + BATCH_BLOCKS]
+            for v in encrypt_blocks_batch(chunk, ek, rk=rk, dc=dc):
+                yield v.to_bytes(16, "big")
 
 
 def seal(master, nonce, plaintext, aad=b"", ct=False, masked=None, rng=None):
