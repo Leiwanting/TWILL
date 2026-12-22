@@ -16,7 +16,10 @@ P 层：位转置(分支 2) → 字节 PBox + 自制轻量非循环 4×4 MDS(分
 
 不依赖 FIPS-197 常量：SBox 自制（两盒非仿射等价）、域 0x11D、MDS 自搜、字节 PBox 自搜。
 
-⚠️ 教学/实验实现。Python 查表非恒时；安全边界见 TWILL结构与校验清单.md。
+⚠️ 教学/实验实现。安全边界见 TWILL结构与校验清单.md。
+⚠️ v0.11.7 的「默认恒时查表」只覆盖 S 层；P 层 permute() 仍以秘密状态字节为
+   索引查 _FWD_TAB/_INV_TAB（128 KiB 表空间，每块 4096 次秘密索引），
+   访问地址序列是秘密状态的单射函数。详见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节。
 
 用法
 ----
@@ -439,6 +442,7 @@ def dyn_ctx(rk):
 #   [1] _sub_bytes_ct_table：numpy 向量化 16×256 掩码矩阵，实用默认路径
 #   [2] sub_bytes_ct_scan / oblivious_lookup：纯 Python 逐项 oblivious 基准，带访问审计
 # 二者与旧 translate 版逐块等价 ⇒ KAT 不变。
+# ⚠️ 本节只覆盖 S 层。P 层 permute() 仍以秘密状态字节索引 _FWD_TAB/_INV_TAB。
 
 CT_TABLE_DEFAULT = True          # False ⇒ 回退旧 bytes.translate（非恒时，仅对照）
 _CT_IDX = np.arange(256, dtype=np.uint8)   # 常量索引向量，永不随秘密变化
@@ -549,6 +553,11 @@ def permute(x, inv=False, r=0, dc=None):
     dc=None ⇒ 静态折叠矩阵（LEGACY 分析口径 / branch_number 用）；
     dc=dyn_ctx(rk) ⇒ 用轮 r 的派生排列。PBox 为字节置换，不改变活跃字节数，
     故分支数 17、R1/R2=16/16、16 轮 2^-816 全部不受影响。
+
+    ⚠️ 非恒时：_FWD_TAB[i][j][src[j]] 与 _INV_TAB[i][j][b[j]] 以秘密状态字节为索引。
+       256 张表 × 256 B = 64 KiB（正逆合计 128 KiB），每块 4096 次秘密索引。
+       访问地址序列是秘密状态的单射函数，在完整地址轨迹 / EM 探针粒度下
+       17 次查询可恢复 rk[0] 全部 128 bit。详见 docs/TEST_REPORT_v0.11.8.1.md 第 3 节。
     """
     b = x.to_bytes(16, "big")
     pb = dc["PB"][r] if dc else None
@@ -599,7 +608,11 @@ def key_schedule(master, rounds=ROUNDS):
     for r in range(rounds + 1):
         # 先搅拌再输出：rk[0] 也过 STIR 轮非线性搅拌，主密钥低 128 bit 不再对白化轮零影响
         # 旧版 rk[0]=主密钥高 128 bit，给相关密钥攻击留下免费的 0 差分轮；
-        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零（实测 min 17）
+        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零。
+        # [v0.11.8.1 实测校正] 差分汉明重量 min=16 / 均值 40.81；活跃字节 min=8 / 均值 11.79。
+        #   旧注释「实测 min 17」与两个口径均不符（已作废）。rk[0] 扩散弱于 rk[1]
+        #   （汉明重量均值 63.99 / 活跃字节均值 15.93），因 rk[r] 只取 W[0..3]，
+        #   STIR=6 后另一半尚未扩散回 W[0..3]。详见 docs/TEST_REPORT_v0.11.8.1.md 第五节。
         for t in range(STIR):
             for i in range(8):
                 W[i] ^= _F(W[(i + 1) % 8], RC[r][(i + t) % 8])
@@ -952,7 +965,7 @@ def _siv_msg(nonce, aad, pt):
 def _siv_stream(ek, tag, nblocks, ct=False, masked=None, rng=None):
     """keystream 块 = E_ek(tag + i)；编排只算一次，整条流复用。
 
-    默认      ⇒ 恒时查表（oblivious 全表扫描，无数据相关内存索引）
+    默认      ⇒ 恒时查表 S 层（oblivious 全表扫描，无数据相关内存索引）
     ct=True   ⇒ 走 bitsliced 32 路并行 ANF 电路
     masked=d  ⇒ 走 d 阶 ISW 布尔掩码（探针模型，需 rng 为密码学随机源）
     三条路径都与查表版逐块等价 ⇒ sealed/tag 不变，KAT 不变。
@@ -1280,7 +1293,9 @@ def self_test():
     sub_bytes_ct_scan(_x, r=3, dc=_dcd, audit=_b)
     ok_ct = (_eq and len(_b) == 16 * 2 * 256 and _b == list(range(256)) * 32)
     print(f"  恒时查表（oblivious 全表扫描）等价 + 访问序列恒定: {'OK' if ok_ct else 'FAIL'}")
-    print("  默认查表已是恒时（无数据相关内存索引）；ct=True→bitsliced、masked=d→ISW 仍可选")
+    print("  S 层默认查表已是恒时（无数据相关内存索引）；ct=True→bitsliced、masked=d→ISW 仍可选")
+    print("  ⚠️ P 层 permute() 仍以秘密状态字节索引 _FWD_TAB/_INV_TAB，未恒时化；")
+    print("     上述「无数据相关内存索引」仅对 S 层成立。详见 docs/TEST_REPORT_v0.11.8.1.md。")
 
     tpath, kpath = write_tables(), write_kat()
     print(f"四张 16×16 表: {tpath}")
