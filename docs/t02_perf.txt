@@ -1,57 +1,57 @@
 ============================================================================================
-TWILL v0.12.0.0 · T02 性能测试
+TWILL v0.13.0.0 · T02 性能测试
 ============================================================================================
 平台: aarch64 / Python 3.12.3 / numpy 2.5.5
 
 ### 1. 单次固定成本（每条消息/每个会话必付）
-  key_schedule (256→17×128)          :   17.133 ms
-  dyn_ctx 冷派生 (16 轮×2 盒+17 排列) :    0.487 ms   ← 每次换密钥必付
-  dyn_ctx 命中 lru_cache             :    0.462 us
-  _siv_keys (HMAC+2×SHA256)          :    4.615 us
-  derive() 旧 HKDF 路径               :    9.214 us
+  key_schedule (256→17×128)          :   17.158 ms
+  dyn_ctx 冷派生 (16 轮×2 盒+17 排列) :   12.009 ms   ← 每次换密钥必付
+  dyn_ctx 命中 lru_cache             :    0.467 us
+  _siv_keys (HMAC+2×SHA256)          :    4.510 us
+  derive() 旧 HKDF 路径               :    9.115 us
 
 ### 2. 裸分组吞吐（rk/dc 已缓存，纯轮函数）
-  encrypt_block 默认（oblivious 恒时查表）                :    1.914 ms/blk  =     8.16 KiB/s
-  encrypt_block 回退 bytes.translate（非恒时）           :    1.411 ms/blk  =    11.07 KiB/s
-  decrypt_block 默认                                :    1.681 ms/blk  =     9.29 KiB/s
+  encrypt_block 默认（oblivious 恒时查表）                :    0.920 ms/blk  =    16.99 KiB/s
+  encrypt_block 回退 bytes.translate（非恒时）           :    0.430 ms/blk  =    36.30 KiB/s
+  decrypt_block 默认                                :    0.796 ms/blk  =    19.62 KiB/s
 
 ### 3. S 层 / P 层 / 轮函数分项（单次调用）
-  S 层 sub_bytes（恒时查表）         :    25.41 us
+  S 层 sub_bytes（恒时查表）         :    25.32 us
   S 层 sub_bytes（translate 回退）    :     1.00 us
-  S 层 sub_bytes_ct_scan（纯 Python） :  1583.70 us
-  P 层 permute（动态 PBox + 16×16 MDS）:    76.36 us
-  P 层 permute（静态折叠，dc=None）   :    66.25 us
-  ⇒ 单块 = 16×S + 16×P ≈ 1.631 ms
+  S 层 sub_bytes_ct_scan（纯 Python） :  1545.15 us
+  P 层 permute（动态 PBox + 16×16 MDS）:    22.31 us
+  P 层 permute（静态折叠，dc=None）   :    22.24 us
+  ⇒ 单块 = 16×S + 16×P ≈ 0.757 ms
 
 ### 4. 三后端对比（同一批 32 块）
-  默认恒时查表   :    60.910 ms/32blk =     8.21 KiB/s
-  bitsliced 32 路 :   407.869 ms/32blk =     1.23 KiB/s
-  ISW d=1（4 块） :  4144.611 ms/4blk  =     0.02 KiB/s
+  默认恒时查表   :    29.737 ms/32blk =    16.81 KiB/s
+  bitsliced 32 路 :   413.210 ms/32blk =     1.21 KiB/s
+  ISW d=1（4 块） :  4109.192 ms/4blk  =     0.02 KiB/s
 
 ### 5. CTR 吞吐（裸 CTR，不含认证）
-      16 B :    19.145 ms  =      0.82 KiB/s
-     256 B :    23.368 ms  =     10.70 KiB/s
-    4096 B :   134.724 ms  =     29.69 KiB/s
-   65536 B :  1280.594 ms  =     49.98 KiB/s
+      16 B :    18.037 ms  =      0.87 KiB/s
+     256 B :    19.655 ms  =     12.72 KiB/s
+    4096 B :    96.995 ms  =     41.24 KiB/s
+   65536 B :   487.430 ms  =    131.30 KiB/s
 
 ### 6. SIV-AEAD seal / open 吞吐（含 HMAC 认证 + 每消息固定成本）
-      16 B : seal    19.590 ms (    0.80 KiB/s) | open    19.422 ms (    0.80 KiB/s)
-      64 B : seal    20.371 ms (    3.07 KiB/s) | open    20.143 ms (    3.10 KiB/s)
-     256 B : seal    23.449 ms (   10.66 KiB/s) | open    23.524 ms (   10.63 KiB/s)
-    1024 B : seal    37.206 ms (   26.88 KiB/s) | open    37.298 ms (   26.81 KiB/s)
-    4096 B : seal   103.003 ms (   38.83 KiB/s) | open   113.770 ms (   35.16 KiB/s)
-   16384 B : seal   397.084 ms (   40.29 KiB/s) | open   429.027 ms (   37.29 KiB/s)
-   65536 B : seal  1489.426 ms (   42.97 KiB/s) | open  1482.452 ms (   43.17 KiB/s)
-  seal 线性拟合: 固定成本 17.898 ms + 22.487 us/B (渐近 43.43 KiB/s)
-  open 线性拟合: 固定成本 24.160 ms + 22.392 us/B (渐近 43.61 KiB/s)
+      16 B : seal    18.106 ms (    0.86 KiB/s) | open    18.348 ms (    0.85 KiB/s)
+      64 B : seal    18.770 ms (    3.33 KiB/s) | open    18.585 ms (    3.36 KiB/s)
+     256 B : seal    19.684 ms (   12.70 KiB/s) | open    19.567 ms (   12.78 KiB/s)
+    1024 B : seal    23.946 ms (   41.76 KiB/s) | open    23.702 ms (   42.19 KiB/s)
+    4096 B : seal    41.201 ms (   97.09 KiB/s) | open    41.322 ms (   96.80 KiB/s)
+   16384 B : seal   115.609 ms (  138.40 KiB/s) | open   109.242 ms (  146.46 KiB/s)
+   65536 B : seal   386.495 ms (  165.59 KiB/s) | open   490.843 ms (  130.39 KiB/s)
+  seal 线性拟合: 固定成本 18.897 ms + 5.626 us/B (渐近 173.60 KiB/s)
+  open 线性拟合: 固定成本 13.151 ms + 7.205 us/B (渐近 135.54 KiB/s)
 
 ### 7. 会话层 PersistentSession 摊销（每次 seal 换 nonce）
-  Session.seal 64B（含 nonce 分配 + aad 绑定）:    24.323 ms/条
+  Session.seal 64B（含 nonce 分配 + aad 绑定）:    26.143 ms/条
 
 ### 8. 掩码 / bitsliced 在 AEAD 里的代价
-  seal 256B ct=True (bitsliced) :   440.072 ms
-  seal 256B masked=1 (ISW d=1)  : 29807.562 ms
-  seal 256B 默认               :    30.626 ms
+  seal 256B ct=True (bitsliced) :   376.111 ms
+  seal 256B masked=1 (ISW d=1)  : 16963.720 ms
+  seal 256B 默认               :    27.108 ms
 
 ### 9. 与历史声明对照
   v0.11.0 ReleaseNotes 声明 C 端 CTR 约 4.8~5.1 MiB/s；

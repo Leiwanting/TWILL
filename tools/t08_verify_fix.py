@@ -86,13 +86,23 @@ def ms_diff(M0, M):
 
 # ============================================================ 1
 sec("1. 正确性：恒时 P 层与查表 P 层逐字节等价")
+def _legacy_full(x, inv, r, dc):
+    """v0.13.0.0 P3：查表 P 层 + 后置换 R_r（与恒时路径同口径）。"""
+    if not inv:
+        y = T._permute_legacy(x, inv=False, r=r, dc=dc).to_bytes(16, "big")
+        rp = dc["RP"][r]
+        return int.from_bytes(bytes(y[rp[i]] for i in range(16)), "big")
+    rpi = dc["RPI"][r]
+    z = x.to_bytes(16, "big")
+    return T._permute_legacy(int.from_bytes(bytes(z[rpi[j]] for j in range(16)), "big"),
+                             inv=True, r=r, dc=dc)
 bad = 0; n = 0
 rng = random.Random(7)
 for r in range(T.ROUNDS + 1):
     for _ in range(100):
         x = rng.getrandbits(128); n += 1
         for inv in (False, True):
-            if T._permute_ct(x, inv=inv, r=r, dc=DC) != T._permute_legacy(x, inv=inv, r=r, dc=DC):
+            if T._permute_ct(x, inv=inv, r=r, dc=DC) != _legacy_full(x, inv, r, DC):
                 bad += 1
 log(f"  {n*2} 组（17 轮 × 100 × 正逆）不一致数 = {bad}")
 log(f"  {'PASS' if bad == 0 else 'FAIL'}  两条路径逐字节等价 ⇒ KAT 不变")
