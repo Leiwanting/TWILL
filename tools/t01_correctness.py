@@ -24,15 +24,22 @@ log("=" * 88)
 
 # ---------------------------------------------------------------- 1
 sec("1. 固化 KAT 重放（twill_kat.txt 权威）")
-kat = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "twill_kat.txt")).read()
+# v0.12.0.0：KAT 已重固化（B 盒参数解耦 + A2 编排饱和改轮密钥取值）
+# 向量取自重新生成的 docs/twill_kat.txt
 VEC = [
-    (0, 0, "4631A1A2C2EF9E038601B998006D64E2"),
+    (0, 0, "3B3645299C5F7FBFFF53A768E61C3F5B"),
     (0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF,
-     0x00112233445566778899AABBCCDDEEFF, "0D58F23DE498B89D42CACADB9C200970"),
-    ((1 << 256) - 1, (1 << 128) - 1, "91FD459B6E29D9EBFB4DA5E2B1C118FB"),
+     0x00112233445566778899AABBCCDDEEFF, "26FBC35D5AA28CFB716C88969C5515C7"),
+    ((1 << 256) - 1, (1 << 128) - 1, "FCFE0B7EC8A2A0ACFB182DDBDC9763DC"),
     (0xCAFEBABEDEADBEEF0123456789ABCDEFCAFEBABEDEADBEEF0123456789ABCDEF,
-     0x13579BDF2468ACE013579BDF2468ACE0, "668568D12AF9B891078771DF75EC7D1E"),
+     0x13579BDF2468ACE013579BDF2468ACE0, "A68555274C4A77C17A88624E251AEAFF"),
 ]
+# v0.12.0.0：确认 twill_kat.txt 与运行时一致，防止文件与实现漂移
+_katf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "twill_kat.txt")
+if os.path.exists(_katf):
+    _k = open(_katf, encoding="utf-8").read()
+    _miss = [c for _, _, c in VEC if c not in _k]
+    check(not _miss, "twill_kat.txt 含全部固化向量", f"缺失 {len(_miss)} 组")
 for k, p, c in VEC:
     got = f"{T.encrypt_block(p, k):032X}"
     check(got == c, f"分组 KAT K={k:016X}..", f"got={got}")
@@ -40,15 +47,15 @@ for k, p, c in VEC:
 
 nonce = bytes.fromhex("00112233445566778899AABB")
 ks = b"".join(T._ctr_stream(K0, nonce, 2))
-check(ks.hex().upper() == "2C6CB98018496924E61390F4851BB7C657441908E5AC2DF3D4F2C9A8DB9B04DD",
+check(ks.hex().upper() == "C04E494BD4314DA22EF4158791BC3F48BC61AC3C259BB8B18132BBB5C8835E09",
       "CTR keystream KAT")
 pt32 = bytes.fromhex("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F")
 check(T.ctr_apply(K0, nonce, pt32).hex().upper() ==
-      "2C6DBB831C4C6F23EE1A9AFF8916B9C947550B1BF1B93BE4CCEBD3B3C7861AC2", "CTR apply KAT")
+      "C04F4B48D0344BA526FD1F8C9DB13147AC70BE2F318EAEA6992BA1AED49E4016", "CTR apply KAT")
 aad = b"TWILL-128-aad"
 sealed = T.seal(K0, nonce, pt32, aad)
 check(sealed.hex().upper() ==
-      "7E9B906BC98D4F775CE87AA2C226E74797B5DF99B1CF3820AA35DA0BD57F42305299B8BCE7BF023674FDA1C3235BEF5F",
+      "79FBB3BE512A4C624206E3B465C0317D957E117EEEFD23B50F508BB494E07CEC5299B8BCE7BF023674FDA1C3235BEF5F",
       "AEAD sealed KAT")
 check(T.open_(K0, nonce, sealed, aad) == pt32, "AEAD open KAT")
 

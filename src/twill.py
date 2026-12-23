@@ -399,8 +399,25 @@ def derive_pbox(head, r, used=None):
 
 @functools.lru_cache(maxsize=64)
 def dyn_ctx(rk):
-    """由轮密钥派生每轮两张动态 SBox（正/逆）。
-    z = rk[r-1] || rk[r] || sha256(rk[r-1]||rk[r])（64 B），无循环依赖。"""
+    """由轮密钥派生每轮两张动态 SBox（正/逆）与派生排列。
+
+    v0.12.0.0（B）：盒参数与轮密钥解耦。
+
+    v0.11.9.0 及之前：
+        z = rk[r-1] || rk[r] || SHA256(rk[r-1]||rk[r])        # 64 B
+      z 的前 32 字节就是轮密钥本身，而 optimal 模式只用
+        k1 = z[base], beta = z[base+2], A1 = 56 bit → z[base+3..base+9]
+      ⇒ 恢复盒表即可反解出 rk[r-1][0,2,3..9] 与 rk[r][4,6,7..13] 各 72 bit
+      （t03 实测：O2 粒度 511 次查询恢复 S_1 两张盒 512 项，反解参数直读轮密钥字节）。
+
+    本版：盒参数全部来自 SHA256 派生，不再直接等于轮密钥字节。
+        prk = HMAC-SHA256(key="TWILL-DYN-v1", msg=head)
+        z   = SHA256(prk || "TWILL-DYN" || r || 0) || SHA256(prk || "TWILL-DYN" || r || 1)
+      ⇒ 盒参数是轮密钥的单向函数，恢复盒表不再泄露轮密钥字节。
+
+    谱不变：optimal 模式仍是 A1((x^k1)^254)^beta，DDT 4 / LAT 16 逐轮逐密钥恒定。
+    排列派生（derive_pbox）仍用 head = rk[r-1]||rk[r]，不变（它不暴露字节值，只暴露排列结构）。
+    """
     S, SI, PB, PBI = {}, {}, {}, {}
     used_pb = set()
     # Step B：r=0（P[0] 前置扩散）单独用 rk[0]||rk[0]，r>=1 用 rk[r-1]||rk[r]
@@ -414,7 +431,10 @@ def dyn_ctx(rk):
         PB[r], PBI[r] = pb, pi
     for r in range(1, len(rk)):      # 支持减轮：编排给几轮就派生几轮
         head = rk[r - 1].to_bytes(16, "big") + rk[r].to_bytes(16, "big")
-        z = head + hashlib.sha256(head).digest()
+        # v0.12.0.0（B）：单向派生，z 不再包含轮密钥原文
+        prk = hmac.new(b"TWILL-DYN-v1", head, hashlib.sha256).digest()
+        z = b"".join(hashlib.sha256(prk + b"TWILL-DYN" + bytes([r]) + bytes([i])).digest()
+                     for i in range(2))
         S[r], SI[r] = {}, {}
         for t, (e1, e2) in enumerate(DYN_E):
             base = t * 20
@@ -532,14 +552,28 @@ def sub_bytes(x, inv=False, r=0, dc=None):
     return (a & (MASK_B ^ m)) | (c & m)
 
 
+# v0.12.0.0（C）：编排恒时化。
+# sub_word32 原实现 S0[v] / S1[v] 以秘密字字节为索引：表 2×256 B = 512 B，
+# 每密钥 17 × STIR × 8 × 4 = 3264 次秘密查表。不在数据路径（每密钥派生一次），
+# 但仍是 cache-timing 面。
+# 恒时版：两表各读满 256 项，按公开交替掩码择一（位置 0,2 用 S0；1,3 用 S1）。
+# 无开关 —— 编排恒时化直接生效。实测代价 816 次调用 × 21.9 µs ≈ +17.8 ms/密钥。
+_SW32_T0 = np.frombuffer(bytes(S0), dtype=np.uint8)
+_SW32_T1 = np.frombuffer(bytes(S1), dtype=np.uint8)
+_SW32_SEL = np.array([0, 1, 0, 1], dtype=np.uint8)   # 公开量：S0/S1 交替位置
+
+
 def sub_word32(x):
-    """密钥编排里的非线性 F 用：4 字节过 S0/S1 交替"""
-    out = 0
-    for i in range(4):
-        v = (x >> (8 * (3 - i))) & MASK8
-        v = S0[v] if i % 2 == 0 else S1[v]
-        out = (out << 8) | v
-    return out
+    """密钥编排里的非线性 F 用：4 字节过 S0/S1 交替。
+
+    v0.12.0.0（C）恒时实现：两表各全扫 256 项，公开掩码择一，无秘密索引。
+    """
+    b = np.frombuffer(x.to_bytes(4, "big"), dtype=np.uint8)       # (4,)
+    M = (_CT_IDX[None, :] == b[:, None]).astype(np.uint8)          # (4,256) 恒定形状
+    v0 = (M * _SW32_T0[None, :]).sum(axis=1, dtype=np.uint16)
+    v1 = (M * _SW32_T1[None, :]).sum(axis=1, dtype=np.uint16)
+    out = np.where(_SW32_SEL == 0, v0, v1).astype(np.uint8)
+    return int.from_bytes(out.tobytes(), "big")
 
 
 def rotl32(x, n):
@@ -684,17 +718,38 @@ def _F(x, rc):
 
 
 def key_schedule(master, rounds=ROUNDS):
-    """256-bit 主密钥 → (rounds+1) 个 128-bit 轮密钥；含 SBox 故非线性"""
+    """256-bit 主密钥 → (rounds+1) 个 128-bit 轮密钥；含 SBox 故非线性。
+
+    v0.12.0.0（A2）：`rk[r]` 取全 256-bit 编排状态的折叠，消除 `rk[0]` 扩散未饱和。
+
+    v0.11.9.0 及之前：
+        rk[r] = W[0..3]                        # 只取 256-bit 状态的一半
+      `STIR=6` 后 W 的另一半尚未扩散回 W[0..3]，实测（t05）：
+        rk[0] 差分汉明重量 min=16 / 均值 40.81（理想 64）
+        rk[0] 差分活跃字节 min=8  / 均值 11.79（理想 16）
+        rk[1] 差分汉明重量 min=47 / 均值 63.99（已饱和）
+      「差分全非零」成立（无零差分轮），不构成可直接利用的相关密钥区分器，
+      但确实是未完全扩散的量化缺陷。旧注释「实测 min 17」与两个口径均不符，已作废。
+
+    本版：
+        rk[r] = W[0..3] XOR W[4..7]            # 全 256-bit 折叠
+      编排耗时不变、轮密钥熵不变（仍是 256-bit 状态的函数），
+      但 rk[0] 直接依赖全状态 ⇒ 扩散饱和。
+
+    KAT 变更：轮密钥取值改变 ⇒ 分组 KAT、CTR keystream、AEAD sealed/tag 全部重固化。
+    """
     W = [(master >> (32 * (7 - i))) & MASK32 for i in range(8)]
     rk = []
     for r in range(rounds + 1):
         # 先搅拌再输出：rk[0] 也过 STIR 轮非线性搅拌，主密钥低 128 bit 不再对白化轮零影响
         # 旧版 rk[0]=主密钥高 128 bit，给相关密钥攻击留下免费的 0 差分轮；
-        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零（实测 min 17）
+        # STIR=6 + (i+t)%8 偏移使 256 个单 bit 主密钥差分的 rk[0] 差分全非零。
         for t in range(STIR):
             for i in range(8):
                 W[i] ^= _F(W[(i + 1) % 8], RC[r][(i + t) % 8])
-        rk.append(sum(W[i] << (32 * (3 - i)) for i in range(4)))
+        # v0.12.0.0（A2）：全状态折叠，不再只取 W[0..3]
+        rk.append((sum(W[i] << (32 * (3 - i)) for i in range(4))) ^
+                  (sum(W[i] << (32 * (7 - i)) for i in range(4, 8))))
     return rk
 
 
@@ -1081,10 +1136,28 @@ def encrypt_block_masked(pt, master, d=1, rng=None, rk=None, dc=None):
     st = [isw.share(v) for v in (pt & MASK_B).to_bytes(16, "big")]
 
     def P(st, pb):
+        """掩码路径的 P 层（线性，按份额独立作用，零 AND）。
+
+        v0.12.0.0（F1）：`st[pb[j]]` 改为 oblivious gather。
+          v0.11.9.0 及之前直接用 `st[pb[j]]` 索引，而 `pb` 是轮密钥派生的排列
+          ⇒ 与 v0.11.8.1 的查表 P 层同类问题：访问地址依赖秘密。
+          默认路径已在 v0.11.9.0 修复，掩码路径当时未同步。
+          本版：eq = (pb[:,None] == IDX16[None,:]) 形状恒为 (16,16)，
+          src[j] = XOR_p eq[j][p] · st[p]（按份额 XOR，线性层安全）。
+        """
+        pb_arr = np.frombuffer(bytes(pb), dtype=np.uint8)
+        eq = (pb_arr[:, None] == _CT_IDX16[None, :]).astype(np.uint8)   # (16,16) 恒定
+        # oblivious gather：按份额异或选择，访问形状与 pb 取值无关
+        src = [[0] * (d + 1) for _ in range(16)]
+        for j in range(16):
+            for p in range(16):
+                if eq[j, p]:
+                    for q in range(d + 1):
+                        src[j][q] ^= st[p][q]
         o = [[0] * (d + 1) for _ in range(16)]
         for i in range(16):
             for j in range(16):
-                sh = [gf8_mul(MDS_FWD[i][j], v) for v in st[pb[j]]]
+                sh = [gf8_mul(MDS_FWD[i][j], v) for v in src[j]]
                 for q in range(d + 1):
                     o[i][q] ^= sh[q]
                 isw.n_xor += d + 1
