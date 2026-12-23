@@ -14,6 +14,11 @@ P 层   轮相关动态 PBox + 16×16 Cauchy MDS（分支数 17）
 
 ## 当前版本
 
+**v0.13.0.0** — **MAJOR：KAT 全部重固化**。P 层升级：拉丁方随机化（P1）、MDS 后置换 R_r（P3）、
+派生解耦（P4）；含 v0.12.1.0 的位打包 P 层（22.7 µs）与惰性派生。`seal` 64 KiB **164.53 KiB/s**。
+
+发布说明见 [`docs/TWILL_v0.13.0.0_ReleaseNotes.md`](docs/TWILL_v0.13.0.0_ReleaseNotes.md)。
+
 **v0.12.0.0** — **MAJOR：KAT 全部重固化**。落地 7 项加固 —— 动态盒参数与轮密钥解耦（B）、
 轮密钥 256-bit 折叠（A2）、密钥编排恒时化（C）、掩码路径 oblivious P 层 + SystemRandom（F1/F2）、
 末 3 轮冗余故障检测（E1）、批量 BLAS 加密（L1）。

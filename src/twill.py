@@ -34,6 +34,7 @@ P 层：位转置(分支 2) → 字节 PBox + 自制轻量非循环 4×4 MDS(分
 
 import argparse
 import hashlib
+import itertools
 import functools
 import hmac
 import math
@@ -364,45 +365,103 @@ def pbox_complete_ok(pb):
     """列完备：每目标列 4 个字节来自 4 个不同源列（合并 MDS 分支数的必要条件）"""
     return all(len({pb[4*c+j] >> 2 for j in range(4)}) == 4 for c in range(4))
 
-def derive_pbox(head, r, used=None):
-    """TWILL-P 域分隔的确定性派生，SHA256 计数器流驱动 Fisher-Yates（无 PRNG 歧义）。
+def _latin4_squares():
+    """全部 576 个 4 阶拉丁方的确定序列表（v0.13.0.0 P1）。
 
-    HKDF-Extract 风格：prk = HMAC-SHA256(key="TWILL-P-v1-DOMAIN", msg=head)；
-    stream = SHA256(prk || "TWILL-P" || r || ctr) 拼接 8192 B 供 512 次尝试。
-    循环拉丁方 L[c][col]=(c+col)%4 保证 4 个目标列覆盖全部 16 个 (源列,源行) ⇒ 双射；
-    再筛单 16-循环 + 列完备；used 为已用排列集合，按 r 顺序去重保证逐轮互异。
-    返回 (pb, pi)，pi[pb[j]]=j。
+    构造：取首行为 (0,1,2,3) 的 24 个，再对符号做 24 种重标（24×24=576，互不重复）。
+    行索引 = 目标列 c，列索引 = 源列 col，值 = 源行。
     """
-    prk = hmac.new(b"TWILL-P-v1-DOMAIN", head, hashlib.sha256).digest()
-    # v0.12.1.0（P9）：流惰性生成 —— 平均 ~18 次尝试只需 ~7 个 SHA256（原为固定 256 个）
-    # 字节顺序与整段流完全一致 ⇒ 派生结果不变（KAT 不变）
+    perms = list(itertools.permutations(range(4)))
+    base = []
+    for r2 in perms:
+        if any(r2[i] == i for i in range(4)): continue
+        for r3 in perms:
+            if any(len({i, r2[i], r3[i]}) < 3 for i in range(4)): continue
+            r4 = tuple(6 - i - r2[i] - r3[i] for i in range(4))
+            if sorted(r4) == [0, 1, 2, 3] and all(len({i, r2[i], r3[i], r4[i]}) == 4 for i in range(4)):
+                base.append((tuple(range(4)), r2, r3, r4))
+    out, seen = [], set()
+    for sig in perms:
+        for L in base:
+            LS = tuple(tuple(sig[v] for v in row) for row in L)
+            if LS not in seen:
+                seen.add(LS); out.append(LS)
+    return tuple(out)
+
+
+_LATIN4 = _latin4_squares()          # 576 个 4 阶拉丁方（P1 的派生菜单）
+
+
+def _p2_block(prk, r, tag, ctr):
+    return hashlib.sha256(prk + tag + bytes([r]) + bytes([ctr])).digest()
+
+
+def derive_pbox(prk, r, used=None):
+    """v0.13.0.0（P1+P4）：拉丁方随机化 + 解耦派生。
+
+    prk = HMAC-SHA256("TWILL-DYN-v1", head)（与 S 盒同根，单向）；
+    流 = SHA256(prk || "TWILL-P2" || r || ctr)，惰性生成。
+    前 2 字节选 576 个 4 阶拉丁方之一（L[c][col] = 源行；拉丁方 ⇒ 列完备自动成立）；
+    之后每次尝试 12 字节（每列 Fisher-Yates 3 次）拼 pb = 4·col + L[c][col]，
+    筛「单 16-循环」，按 r 顺序去重保证逐轮互异。返回 (pb, pi)，pi[pb[j]] = j。
+    """
     buf = bytearray()
-    L = [[(c + col) % 4 for col in range(4)] for c in range(4)]
 
     def _sb(i):
         while len(buf) <= i:
-            ctr = len(buf) // 32
-            buf.extend(hashlib.sha256(prk + b"TWILL-P" + bytes([r]) + bytes([ctr])).digest())
+            buf.extend(_p2_block(prk, r, b"TWILL-P2", len(buf) // 32))
         return buf[i]
 
+    L = _LATIN4[((_sb(0) << 8) | _sb(1)) % len(_LATIN4)]
     for attempt in range(512):
-        base = attempt * 12; off = base
+        off = 2 + attempt * 12
         pb = []
         for c in range(4):
             cols = [0, 1, 2, 3]
             for i in range(3, 0, -1):
                 j = _sb(off) % (i + 1); off += 1
                 cols[i], cols[j] = cols[j], cols[i]
-            pb += [4*col + L[c][col] for col in cols]
+            pb += [4 * col + L[c][col] for col in cols]
         assert sorted(pb) == list(range(16)), "拉丁方构造必须双射"
         if pbox_cycle_ok(pb) and pbox_complete_ok(pb):
             pb = tuple(pb)
             if used is not None and pb in used:
                 continue                      # 会话级去重：保证 17 轮逐轮互异
-            pi = [0]*16
+            pi = [0] * 16
             for j, v in enumerate(pb): pi[v] = j
             return pb, tuple(pi)
     raise ValueError("TWILL-P 派生未找到单 16-循环 + 列完备排列")
+
+
+def derive_postperm(prk, r, used=None):
+    """v0.13.0.0（P3）：MDS 之后的密钥派生字节后置换 R_r。
+
+    流 = SHA256(prk || "TWILL-P2-R" || r || ctr)，惰性；每次尝试 15 字节做 Fisher-Yates。
+    (R y)[i] = y[rp[i]]；拒绝恒等置换，used 去重保证逐轮互异。返回 (rp, rpi)。
+    """
+    buf = bytearray()
+
+    def _sb(i):
+        while len(buf) <= i:
+            buf.extend(_p2_block(prk, r, b"TWILL-P2-R", len(buf) // 32))
+        return buf[i]
+
+    for attempt in range(64):
+        off = attempt * 15
+        rp = list(range(16))
+        for i in range(15, 0, -1):
+            j = _sb(off) % (i + 1); off += 1
+            rp[i], rp[j] = rp[j], rp[i]
+        rp = tuple(rp)
+        if rp == tuple(range(16)):
+            continue
+        if used is not None and rp in used:
+            continue
+        rpi = [0] * 16
+        for i, v in enumerate(rp): rpi[v] = i
+        return rp, tuple(rpi)
+    raise ValueError("TWILL-P2-R 派生失败")
+
 
 @functools.lru_cache(maxsize=64)
 def dyn_ctx(rk):
@@ -423,23 +482,31 @@ def dyn_ctx(rk):
       ⇒ 盒参数是轮密钥的单向函数，恢复盒表不再泄露轮密钥字节。
 
     谱不变：optimal 模式仍是 A1((x^k1)^254)^beta，DDT 4 / LAT 16 逐轮逐密钥恒定。
-    排列派生（derive_pbox）仍用 head = rk[r-1]||rk[r]，不变（它不暴露字节值，只暴露排列结构）。
+    v0.13.0.0（P1/P3/P4）：P 盒改为拉丁方 576 选一 + 后置换 R_r，派生吃同一 prk。
     """
-    S, SI, PB, PBI = {}, {}, {}, {}
-    used_pb = set()
+    S, SI, PB, PBI, RP, RPI = {}, {}, {}, {}, {}, {}
+    used_pb, used_rp = set(), set()
+    prks = {}
     # Step B：r=0（P[0] 前置扩散）单独用 rk[0]||rk[0]，r>=1 用 rk[r-1]||rk[r]
     for r in range(0, len(rk)):
         if r == 0:
             head = rk[0].to_bytes(16, "big") * 2
         else:
             head = rk[r-1].to_bytes(16, "big") + rk[r].to_bytes(16, "big")
-        pb, pi = derive_pbox(head, r, used_pb)
+        # v0.13.0.0（P4）：S 盒 / P 盒共用同一个单向 prk = HMAC("TWILL-DYN-v1", head)
+        prk = hmac.new(b"TWILL-DYN-v1", head, hashlib.sha256).digest()
+        prks[r] = prk
+        # v0.13.0.0（P1+P4）：576 拉丁方随机化 + 解耦 prk
+        pb, pi = derive_pbox(prk, r, used_pb)
         used_pb.add(pb)
         PB[r], PBI[r] = pb, pi
+        # v0.13.0.0（P3）：MDS 之后的密钥派生后置换 R_r
+        rp, rpi = derive_postperm(prk, r, used_rp)
+        used_rp.add(rp)
+        RP[r], RPI[r] = rp, rpi
     for r in range(1, len(rk)):      # 支持减轮：编排给几轮就派生几轮
-        head = rk[r - 1].to_bytes(16, "big") + rk[r].to_bytes(16, "big")
         # v0.12.0.0（B）：单向派生，z 不再包含轮密钥原文
-        prk = hmac.new(b"TWILL-DYN-v1", head, hashlib.sha256).digest()
+        prk = prks[r]
         z = b"".join(hashlib.sha256(prk + b"TWILL-DYN" + bytes([r]) + bytes([i])).digest()
                      for i in range(2))
         S[r], SI[r] = {}, {}
@@ -464,9 +531,11 @@ def dyn_ctx(rk):
     PF, PBK = {}, {}
     for rr in PB:
         pbi = np.asarray(PBI[rr], dtype=np.intp)
-        PF[rr] = _pack_rows(_MDS_BITS_FWD[:, pbi])
-        PBK[rr] = _pack_rows(_MDS_BITS_BWD[pbi])
-    return dict(S=S, SI=SI, PB=PB, PBI=PBI, PF=PF, PBK=PBK)
+        rp = np.asarray(RP[rr], dtype=np.intp)
+        # 正向 F_r[i][p] = MDS_FWD[R_r[i]][PBI_r[p]]；逆向 F_r⁻¹[i][q] = MDS_BWD[PBI_r[i]][R_r[q]]
+        PF[rr] = _pack_rows(_MDS_BITS_FWD[np.ix_(rp, pbi)])
+        PBK[rr] = _pack_rows(_MDS_BITS_BWD[np.ix_(pbi, rp)])
+    return dict(S=S, SI=SI, PB=PB, PBI=PBI, PF=PF, PBK=PBK, RP=RP, RPI=RPI)
 
 # ============ 恒时查表（v0.11.7：默认查表实现改为 oblivious 全表扫描） ============
 # 旧 bytes.translate 虽是 256 项表，但内部存在数据相关索引 ⇒ cache-timing 面。
@@ -1050,12 +1119,15 @@ def _bs_xor_const(st, c_bytes, full):
                 st[pos][k] ^= full
 
 
-def _bs_permute(st, pb):
-    """折叠 MDS：out[i]=XOR_j MDS_FWD[i][j]·in[PB[j]]，位级 GF(2^8) 乘常数用固定位矩阵"""
+def _bs_permute(st, pb, rp=None):
+    """折叠 MDS + 后置换（v0.13.0.0 P3）：out[i] = (MDS_FWD·Q·x)[rp[i]]。
+
+    rp 省略 ⇒ 旧口径（无 R_r，仅 MDS_FWD·Q）。
+    """
     o = [[0] * 8 for _ in range(16)]
     for i in range(16):
         for j in range(16):
-            c = MDS_FWD[i][j]
+            c = MDS_FWD[rp[i] if rp else i][j]
             src = st[pb[j]]
             for k in range(8):
                 v = 0
@@ -1083,7 +1155,7 @@ def encrypt_blocks_ct(blocks, master, rk=None, dc=None):
     full = (1 << W) - 1
     _bs_xor_const(st, rk[0].to_bytes(16, "big"), full)      # ARK[0]
     if INITIAL_P:
-        st = _bs_permute(st, dc["PB"][0])                    # P[0]
+        st = _bs_permute(st, dc["PB"][0], dc["RP"][0])        # P[0]
     for r in range(1, ROUNDS + 1):
         o = [[0] * 8 for _ in range(16)]
         for i in range(16):
@@ -1091,7 +1163,7 @@ def encrypt_blocks_ct(blocks, master, rk=None, dc=None):
             o[i] = _eval_anf(_anf_circuit(bytes(dc["S"][r][t])), st[i], full)
         st = o
         if r < ROUNDS:
-            st = _bs_permute(st, dc["PB"][r])                # P 在 ARK 之前
+            st = _bs_permute(st, dc["PB"][r], dc["RP"][r])                # P 在 ARK 之前
         _bs_xor_const(st, rk[r].to_bytes(16, "big"), full)
     return _bs_from_slices(st, W)
 
@@ -1166,8 +1238,8 @@ def encrypt_block_masked(pt, master, d=1, rng=None, rk=None, dc=None):
     isw = _ISW(d, rng)
     st = [isw.share(v) for v in (pt & MASK_B).to_bytes(16, "big")]
 
-    def P(st, pb):
-        """掩码路径的 P 层（线性，按份额独立作用，零 AND）。
+    def P(st, pb, rp):
+        """掩码路径的 P 层（线性，按份额独立作用，零 AND）；v0.13.0.0 P3 起含后置换 R_r。
 
         v0.12.0.0（F1）：`st[pb[j]]` 改为 oblivious gather。
           v0.11.9.0 及之前直接用 `st[pb[j]]` 索引，而 `pb` 是轮密钥派生的排列
@@ -1192,13 +1264,13 @@ def encrypt_block_masked(pt, master, d=1, rng=None, rk=None, dc=None):
                 for q in range(d + 1):
                     o[i][q] ^= sh[q]
                 isw.n_xor += d + 1
-        return o
+        return [o[rp[i]] for i in range(16)]              # v0.13.0.0（P3）：后置换 R_r
 
     rkb = rk[0].to_bytes(16, "big")
     for i in range(16):
         st[i][0] ^= rkb[i]                                   # ARK[0]
     if INITIAL_P:
-        st = P(st, dc["PB"][0])
+        st = P(st, dc["PB"][0], dc["RP"][0])
     for r in range(1, ROUNDS + 1):
         o = [[0] * (d + 1) for _ in range(16)]
         for i in range(16):
@@ -1209,7 +1281,7 @@ def encrypt_block_masked(pt, master, d=1, rng=None, rk=None, dc=None):
                 o[i][q] = sum(bits[k][q] << k for k in range(8))
         st = o
         if r < ROUNDS:
-            st = P(st, dc["PB"][r])
+            st = P(st, dc["PB"][r], dc["RP"][r])
         rkb = rk[r].to_bytes(16, "big")
         for i in range(16):
             st[i][0] ^= rkb[i]

@@ -481,6 +481,27 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 — P 层结构升级：拉丁方随机化 + 后置换 + 解耦派生（MAJOR，KAT 重固化）
+
+**Changed**
+- **P1**：动态 PBox 的拉丁方从固定循环方改为 **576 个 4 阶拉丁方按流随机选一**（`_LATIN4`）；
+  族势 20,736（2^14.34）→ 上限 576× ≈ 2^23.5；固定关系「源行 ≡ 目标列 + 源列 (mod 4)」消失。
+- **P3**：MDS 之后加密钥派生**后置换 R_r**（`derive_postperm`，流 `TWILL-P2-R`，Fisher–Yates）；
+  每轮线性层变为 `R_r · MDS_FWD · Q_r`，分支数仍 17。
+- **P4**：`derive_pbox` / `derive_postperm` 改吃 `dyn_ctx` 同一个单向 `prk = HMAC("TWILL-DYN-v1", head)`（不再直接吃 rk 字节）。
+- 位切片（`_bs_permute`）与掩码路径（`P()`）同步加后置换；`dyn_ctx` 新键 `RP` / `RPI`，`PF` / `PBK` 改为 `MDS[R[i]][PBI[p]]` / `MDS[PBI[i]][R[q]]`。
+- 含 v0.12.1.0 的 P8（位打包 P 层 22.7 µs）/ P9（惰性派生）/ P11（清理）。
+
+**实测**
+- `_permute_ct` 73.8 → 22.7 µs/块；`seal` 64 KiB 42.97 → **164.53 KiB/s**
+- `derive_pbox` 17 轮 6.72 → 1.76 ms；`dyn_ctx` 冷派生 20.7 → 14.6 ms
+- KAT 全部重固化（分组 4 组 + CTR 2 组 + AEAD sealed），新向量见 `docs/twill_kat.txt`
+
+**不兼容**
+- 全部 KAT 改变（MAJOR）。旧向量见 git 历史（v0.12.0.0 的 `docs/twill_kat.txt`）。
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
