@@ -164,4 +164,4 @@ v0.12.0.0 落地 `docs/UPGRADE_OPTIONS.md` 中选定的 **7 项**：
 - 代码：`src/twill.py`
 - KAT：`docs/twill_kat.txt`
 - 验证：`tools/t09_verify_v012.py`、`docs/t09_verify_v012.txt`、`tools/t01_correctness.py`、`docs/t01_correctness.txt`
-- 文档：`docs/TWILL_v0.12.0.0_ReleaseNotes.md`（本文件）、`docs/CHANLOG.md`、`SECURITY.md`、`docs/UPGRADE_OPTIONS.md`、`README.md`、`AUTHORS`
+- 文档：`docs/TWILL_v0.12.0.0_ReleaseNotes.md`（本文件）、`docs/CHANGELOG.md`、`SECURITY.md`、`docs/UPGRADE_OPTIONS.md`、`README.md`、`AUTHORS`

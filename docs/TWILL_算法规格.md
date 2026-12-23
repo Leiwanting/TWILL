@@ -202,4 +202,4 @@ seal = ct || tag ; open_ 用 hmac.compare_digest 恒时比较
   `make check` 只验证 LEGACY C 端自检，不代表与 Python 端 KAT 一致。
 - `twill_ct.c` / `twill_ttable.c` / `twill_simd.c` 及多数 `twill_*.py` 历史分析脚本
   带 `[LEGACY]` 标记，旧数字只适用于 ≤v10.5（4×4 MDS + 静态 S0/S1）。
-- 四份简介文档（`CHANLOG.md` 等）冻结于 v10.3 原文，版本信息以各版 ReleaseNotes 为准。
+- 四份简介文档（`CHANGELOG.md` 等）冻结于 v10.3 原文，版本信息以各版 ReleaseNotes 为准。

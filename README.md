@@ -19,7 +19,7 @@ P 层   轮相关动态 PBox + 16×16 Cauchy MDS（分支数 17）
 末 3 轮冗余故障检测（E1）、批量 BLAS 加密（L1）。
 
 发布说明见 [`docs/TWILL_v0.12.0.0_ReleaseNotes.md`](docs/TWILL_v0.12.0.0_ReleaseNotes.md)；
-历史版本见 `docs/` 下各 ReleaseNotes 与 [`docs/CHANLOG.md`](docs/CHANLOG.md)。
+历史版本见 `docs/` 下各 ReleaseNotes 与 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)。
 旧 KAT 见 git 历史（`git show v0.11.9.0:docs/twill_kat.txt`）。
 
 ## v0.12.0.0 变更概览
