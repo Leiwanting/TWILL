@@ -1,4 +1,4 @@
-# TWILL-128 · 独立算法规格（v0.11.3 口径，权威单份）
+# TWILL-128 · 独立算法规格（v0.11.3 结构 + v0.12.0.0 派生修订，权威单份）
 
 > 本文件把散在代码/清单里的口径集中为一份可直接实现的规格。与 `Code/twill.py`、
 > `Code/twill_kat.txt` 一致；KAT 权威见 `Code/twill_kat.txt`。C 端 `Code/twill.c`
@@ -40,8 +40,9 @@ _F(x,rc)    = rotl32(sub_word32(x),11) XOR rc
 
 `key_schedule(master)`：`W[0..7]` 为 256-bit 主密钥的 8 个 32-bit 大端字；
 对每个 `r=0..16`，先做 `STIR=6` 轮 `W[i] ^= _F(W[(i+1)%8], RC[r][(i+t)%8])`，
-再输出 `rk[r] = W[0..3]`（128 bit）。**先搅拌再输出**，故 `rk[0]` 也非线性；
-256 个单 bit 主密钥差分下 `rk[0]` 差分全非零。
+再输出 `rk[r] = W[0..3] XOR W[4..7]`（v0.12.0.0 A2：全 256-bit 折叠，原为
+`rk[r] = W[0..3]`）。**先搅拌再输出**，故 `rk[0]` 也非线性；
+256 个单 bit 主密钥差分下 `rk[0]` 差分全非零（v0.12.0.0 实测汉明重量均值 63.22 / min 47）。
 
 ## 3. 基础盒（编排锚 / LEGACY 分析口径）
 
@@ -63,7 +64,9 @@ make_aff(seed)        = Random(seed).getrandbits(1) 生成下三角×上三角 �
 **派生材料**（无循环依赖，与 `key_schedule` 解耦）：
 
 ```
-z_r = rk[r-1] || rk[r] || SHA256(rk[r-1] || rk[r])          # 64 B
+# v0.12.0.0（B）起：与轮密钥解耦的密钥化派生
+prk = HMAC-SHA256(key = b"TWILL-DYN-v1", msg = rk[r-1] || rk[r])
+z_r = SHA256(prk || b"TWILL-DYN" || r || 0) || SHA256(prk || b"TWILL-DYN" || r || 1)   # 64 B
 k1 = z[base], k2 = z[base+1], β = z[base+2], base = t*20
 c1 = _aff_from_bits(z, (base+3)*8)      # 单位下三角 L × 单位上三角 U，GF(2) 必可逆
 c2 = _aff_from_bits(z, (base+10)*8)

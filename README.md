@@ -14,11 +14,27 @@ P 层   轮相关动态 PBox + 16×16 Cauchy MDS（分支数 17）
 
 ## 当前版本
 
-**v0.11.9.0** — P 层恒时化，消除 v0.11.8.1 实测确认的秘密索引泄漏。算法、KAT、分组数值、AEAD 接口全部未变。
+**v0.12.0.0** — **MAJOR：KAT 全部重固化**。落地 7 项加固 —— 动态盒参数与轮密钥解耦（B）、
+轮密钥 256-bit 折叠（A2）、密钥编排恒时化（C）、掩码路径 oblivious P 层 + SystemRandom（F1/F2）、
+末 3 轮冗余故障检测（E1）、批量 BLAS 加密（L1）。
 
-发布说明见 [`docs/TWILL_v0.11.9.0_ReleaseNotes.md`](docs/TWILL_v0.11.9.0_ReleaseNotes.md)，
-测试报告见 [`docs/TEST_REPORT_v0.11.8.1.md`](docs/TEST_REPORT_v0.11.8.1.md)
-与 [`docs/TEST_REPORT_addendum.md`](docs/TEST_REPORT_addendum.md)。
+发布说明见 [`docs/TWILL_v0.12.0.0_ReleaseNotes.md`](docs/TWILL_v0.12.0.0_ReleaseNotes.md)；
+历史版本见 `docs/` 下各 ReleaseNotes 与 [`docs/CHANLOG.md`](docs/CHANLOG.md)。
+旧 KAT 见 git 历史（`git show v0.11.9.0:docs/twill_kat.txt`）。
+
+## v0.12.0.0 变更概览
+
+| 项 | 改动 | 实测 |
+|---|---|---|
+| B | `dyn_ctx` 派生：`HMAC-SHA256("TWILL-DYN-v1", rk[r-1]\|\|rk[r])` → SHA256 两轮展开 | 盒表反解轮密钥 2/2 → **0/2** |
+| A2 | `rk[r] = W[0..3] XOR W[4..7]` | rk[0] 差分汉明重量 40.81 → **63.22**（min 47）|
+| C | `sub_word32` 恒时全表扫描 | `key_schedule` 1.10 → 18.33 ms（每密钥一次）|
+| E1 | 保存 `x_{R-2}` 重算最后 3 轮，不一致抛 `FaultDetected` | R=14/15/16 各 200/200 检出；代价 1.149× |
+| F1/F2 | 掩码路径 P 层 oblivious gather；RNG 默认 `secrets.SystemRandom()` | ISW d=1/d=2 逐块等价 |
+| L1 | `encrypt_blocks_batch`（numpy BLAS，`BATCH_BLOCKS=64`）| B=64 时 3.99×；`seal` 64 KiB **41.40 KiB/s** |
+
+**D3 跳过**：`dyn_ctx` 的 `lru_cache` 预热只前移泄漏时刻、不消除。
+**C 未加开关**：全局开关仍是 4 个（`INITIAL_P` / `DYN_MODE` / `CT_TABLE_DEFAULT` / `CT_PERMUTE_DEFAULT`）。
 
 ## ✅ v0.11.9.0 已修复：P 层秘密索引
 
@@ -43,16 +59,18 @@ v0.11.9.0 把 P 层拆成两个无秘密索引的步骤：
 
 需要旧性能且接受侧信道风险时显式回退：`T.CT_PERMUTE_DEFAULT = False`。
 
-### 仍未恒时化
+### 仍未恒时化（v0.12.0.0 更新）
 
 | 项 | 说明 |
 |---|---|
-| 密钥编排 `sub_word32` | `S0[v]`/`S1[v]`，表 512 B、每密钥 3264 次查表。**不在数据路径** |
-| `dyn_ctx` 的 `lru_cache` | key 是轮密钥元组。时间面，非密码学泄漏 |
+| `dyn_ctx` 的 `lru_cache` | key 是轮密钥元组。时间面，非密码学泄漏；**D3 跳过**（预热只前移时刻、不消除）|
+| `open_` 的 tag 比较 | 未验证恒时（8 次重复显著 3/8）|
+
+> `sub_word32` 已于 v0.12.0.0 恒时化（C）；掩码路径 P 层已于 v0.12.0.0 改为 oblivious gather（F1）。
 
 ### 其他已知问题
 
-- **DFA**：倒数第二轮单字节故障注入，**2 个故障完全恢复 `rk[R]` 全部 16 字节**（含满轮 R=16）。恒时化不防故障注入。
+- **DFA**：v0.12.0.0 起 E1 默认检测最后 3 轮注入（R=14/15/16 各 200/200 检出，代价 1.149×）；更早轮次不检出。恒时化不防故障注入。
 - **`open_` 的 tag 比较**：时间检验未见位置敏感性，但 8 次重复中显著性随机翻转（显著 3/8），**未检出 ≠ 已验证恒时**。
 - **真实 cache 行级攻击**：本机 aarch64 + 520.8 ns tick + PMU 未暴露，信号实测存在（单 j 命中组快 5.26 tick、16 位置 argmin 15/16），但完整 `rk[0]` 恢复未成功。
 - **真实功耗/EM**：需示波器 / EM 探针，未做。

@@ -432,6 +432,38 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.12.0.0 — 升级项 B/A2/C/E1/F1/F2/L1（MAJOR，KAT 全部重固化）
+
+**Added**
+- `encrypt_blocks_batch(blocks, master, rk=None, dc=None, fault_check=False)` + `_sub_bytes_batch` / `_permute_batch`（numpy `tensordot` 走 BLAS），`BATCH_BLOCKS = 64`；已接入 `_ctr_stream` 与 `_siv_stream` 默认分支。
+- `class FaultDetected(Exception)`、`FAULT_CHECK_DEFAULT = True`；`encrypt_block(..., fault_check=None)`。
+- `tools/t09_verify_v012.py` 专项验证 + `docs/t09_verify_v012.txt`。
+
+**Changed**
+- **B**：`dyn_ctx` 派生改为 `prk = HMAC-SHA256(key=b"TWILL-DYN-v1", msg=rk[r-1]||rk[r])`，
+  `z_r = SHA256(prk || "TWILL-DYN" || r || 0) || SHA256(prk || "TWILL-DYN" || r || 1)`（64 B）。
+- **A2**：`rk[r] = W[0..3] XOR W[4..7]`（全 256-bit 折叠）。
+- **C**：`sub_word32` 恒时化（全表扫描 + 掩码选择，掩码形状恒为 `(4,256)`）。**未新增开关**。
+- **E1**：默认保存 `x_{R-2}`，末尾重算 R-2 / R-1 / R 三轮；不一致抛 `FaultDetected`。
+- **F1**：`encrypt_block_masked` 的 P 层改 oblivious gather；**F2**：掩码路径 `rng` 默认 `secrets.SystemRandom()`。
+- **KAT 全部重固化**（6/6 改变）：分组 4 组 + CTR 2 组 + AEAD sealed；AEAD tag 不变（HMAC 侧不变）。
+
+**实测**
+- B：盒表反解轮密钥字节 **0/2**（修复前 2/2）；DDT4/LAT16 96 张、128 张盒互异、32 张双射。
+- A2：rk[0] 差分汉明重量 40.81 → **63.22**（min 16 → 47）；活跃字节 11.79 → **15.91**（min 8 → 14）。
+- C：`key_schedule` 1.10 → **18.33 ms（16.6×）**（每密钥一次，不在数据路径）。
+- E1：R=15 / R=16 / R=14 各 200/200 检出；R=13 0/200；200 组零误报；代价 **1.149×**。
+- L1：B=64 时 **3.99×**（逐块 6.61 → 批量 26.38 KiB/s）；`seal` 64 KiB **41.40 KiB/s**（v0.11.9.0 17.78）。
+- 全量自检 exit=0，0 FAIL；t01 45 PASS；t09 全部通过。
+
+**跳过**
+- **D3**（`dyn_ctx` 的 `lru_cache`）：预热只把泄漏时刻前移、不消除；真实部署密钥通常只派生一次，几乎不可利用。
+
+**不兼容**
+- 全部 KAT 向量改变（MAJOR）。旧向量见 git 历史（`git show v0.11.9.0:docs/twill_kat.txt`）。
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
@@ -451,6 +483,7 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 | v10.2 | 同 v8（算法/KAT 不变） | 同上 | 5 | 505 | 同 v7；registry 快照自洽校验（F13） | 约 20~24 |
 | v10.3 | 同 v8（算法/KAT 不变） | 同上 | 5 | 505 | 同 v7；加强攻击独立 MILP 454/557.2977 复核 | 约 20~24 |
 | **v0.11.9.0** | 同上（算法/KAT 不变） | 同上 | 17 | 505 | 同上；**P 层恒时化消除秘密索引** | Python 9.48 KiB/s（P 层 3.0×）|
+| **v0.12.0.0** | 同上（**KAT 全部重固化**）| 同上 | 17 | 505 | 同 v7（MILP 不变）；**B 解耦 / A2 折叠 / 恒时编排 / E1 检测** | Python 批量 26.38 KiB/s；seal 41.40 KiB/s |
 
 > C 吞吐单次测量波动较大；v6 的 +55% 来自同次对比，v7 的 20 MiB/s 为 3 次测量中位数附近，v8 为 O3 多次观测区间。
 > **v8 的 KAT 与 v3~v7 不兼容**：换 MDS 后分组 KAT、CTR keystream、AEAD sealed/tag 全部重固化；比对旧向量请用对应版本交付包。
