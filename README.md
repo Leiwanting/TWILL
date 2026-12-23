@@ -146,3 +146,8 @@ KAT 已与 Python 端分叉，**禁止跨语言对拍结论**。
 ## 许可
 
 见仓库根目录 `LICENSE`（若缺省则保留所有权利）。
+
+## 论文（预印本）
+
+- [`paper/TWILL_v0.13.0.0_preprint.pdf`](paper/TWILL_v0.13.0.0_preprint.pdf) — v0.13.0.0 设计说明（英文，8 页，ePrint 投稿草稿）
+- 源文件 `paper/TWILL_v0.13.0.0_preprint.tex`；投稿信息 `paper/EPRINT_SUBMISSION.md`
