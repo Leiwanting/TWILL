@@ -22,7 +22,7 @@ def bench(fn, n, warm=3):
     return (time.perf_counter() - t0) / n
 
 log("=" * 92)
-log("TWILL v0.11.8.1 · T02 性能测试")
+log("TWILL v0.12.0.0 · T02 性能测试")
 log("=" * 92)
 log(f"平台: {os.uname().machine} / Python {sys.version.split()[0]} / numpy {__import__('numpy').__version__}")
 log("")

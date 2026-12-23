@@ -31,7 +31,7 @@ P 层   轮相关动态 PBox + 16×16 Cauchy MDS（分支数 17）
 | C | `sub_word32` 恒时全表扫描 | `key_schedule` 1.10 → 18.33 ms（每密钥一次）|
 | E1 | 保存 `x_{R-2}` 重算最后 3 轮，不一致抛 `FaultDetected` | R=14/15/16 各 200/200 检出；代价 1.149× |
 | F1/F2 | 掩码路径 P 层 oblivious gather；RNG 默认 `secrets.SystemRandom()` | ISW d=1/d=2 逐块等价 |
-| L1 | `encrypt_blocks_batch`（numpy BLAS，`BATCH_BLOCKS=64`）| B=64 时 3.99×；`seal` 64 KiB **41.40 KiB/s** |
+| L1 | `encrypt_blocks_batch`（numpy BLAS，`BATCH_BLOCKS=64`）| B=64 时 2.8~4.0×；`seal` 64 KiB **42.97 KiB/s** |
 
 **D3 跳过**：`dyn_ctx` 的 `lru_cache` 预热只前移泄漏时刻、不消除。
 **C 未加开关**：全局开关仍是 4 个（`INITIAL_P` / `DYN_MODE` / `CT_TABLE_DEFAULT` / `CT_PERMUTE_DEFAULT`）。
