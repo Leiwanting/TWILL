@@ -65,8 +65,9 @@ AEAD tag 不变（HMAC 侧不变）。
 | `_permute_ct`（正） | 73.8 µs | **22.7 µs** |
 | `_permute_ct`（逆） | ~77 µs | **25.8 µs** |
 | `derive_pbox`（17 轮） | 6.72 ms | **1.76 ms** |
-| `dyn_ctx` 冷派生 | 20.7 ms | **14.6 ms** |
-| `seal` 64 KiB | 42.97 KiB/s | **164.53 KiB/s**（t09 实测） |
+| `dyn_ctx` 冷派生 | 20.7 ms | **12.0 ms**（t02）|
+| `encrypt_block`（默认）| — | 16.99 KiB/s（t02）|
+| `seal` 64 KiB | 42.97 KiB/s | **165.59 KiB/s**（t02）；t09 164.53 |
 
 ## 5. 验证
 
