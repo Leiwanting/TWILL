@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 #include <stdio.h>
 #include <stdint.h>
 static inline uint64_t pmccntr(void){ uint64_t v; __asm__ __volatile__("mrs %0, pmccntr_el0":"=r"(v)); return v; }

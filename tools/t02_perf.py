@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T02 性能：裸分组 / CTR / SIV-AEAD / 编排 / 动态层派生 / 三后端对比"""
 import sys, os, time, random, statistics

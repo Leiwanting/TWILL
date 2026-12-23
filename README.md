@@ -145,7 +145,9 @@ KAT 已与 Python 端分叉，**禁止跨语言对拍结论**。
 
 ## 许可
 
-见仓库根目录 `LICENSE`（若缺省则保留所有权利）。
+**AGPL-3.0-only** — GNU Affero General Public License v3.0，仅限第 3 版，见 [`LICENSE`](LICENSE)。
+源码文件头已加 `SPDX-License-Identifier: AGPL-3.0-only`。
+注意：论文预印本的 ePrint 许可证是投稿时单独选择的，不改变本仓库代码的许可。
 
 ## 论文（预印本）
 

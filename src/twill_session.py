@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """
 TWILL 会话层：补上 nonce 使用历史、密钥零化、密钥轮换三件工程件。

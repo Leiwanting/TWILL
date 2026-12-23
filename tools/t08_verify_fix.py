@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T08 验证 v0.11.9 恒时 P 层确实消除了 v0.11.8.1 测出的侧信道漏洞
 

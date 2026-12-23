@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # [LEGACY] 生成器口径冻结于 v0.11.2（C 端不跟进 v0.11.3 Step B）。
 # 重跑只会产出 ≤v0.11.2 的 twill_ref.h/twill_kat.h，勿用于新 Python KAT。
 # -*- coding: utf-8 -*-

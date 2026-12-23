@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """
 TWILL 会话层持久化：闭合 v6 清单第 9.5 项「nonce 唯一性持久化」

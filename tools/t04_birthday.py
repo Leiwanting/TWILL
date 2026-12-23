@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T04 生日攻击 / 碰撞 / 区分统计
 1. 各层位宽与生日界量化

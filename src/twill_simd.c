@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /*
  * [LEGACY] 仅对 ≤v10.5（4×4 MDS + 静态 S0/S1）成立；v0.11.0 结构已变，
  * 保留作历史基准，等价性请用 twill.c（默认实现）。

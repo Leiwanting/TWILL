@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 #include <stdint.h>
 #include <stddef.h>
 #if defined(__aarch64__)

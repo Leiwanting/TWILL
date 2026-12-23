@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /* 自动生成：TWILL 参考常量，勿手改 */
 #ifndef TWILL_REF_H
 #define TWILL_REF_H

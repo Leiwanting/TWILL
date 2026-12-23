@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """
 T06b 配对设计真实 cache 测量（消除 stride prefetcher 假象）

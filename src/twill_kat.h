@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /* 自动生成：KAT 期望值，C 端互操作对拍用 */
 #ifndef TWILL_KAT_H
 #define TWILL_KAT_H

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T01 正确性 / 往返 / AEAD 契约 / 篡改矩阵 / 域分离 / nonce 语义"""
 import sys, os, random, hashlib, hmac, time

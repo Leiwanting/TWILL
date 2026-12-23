@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T03 侧信道（修正版）
 平台能力探测 / 秘密索引静态审计 / S 层 oblivious 验证 / P 层数据相关索引证明 /

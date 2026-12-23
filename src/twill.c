@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
 /*
  * [FROZEN v0.11.2 / LEGACY] v0.11.3 起 Step B 轮相关动态 PBox 仅 Python 实现，
  * C 端不跟进。本文件、twill_ref.h、twill_kat.h 冻结于 v0.11.2 口径，

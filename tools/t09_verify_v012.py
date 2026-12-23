@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T09 验证 v0.12.0.0 的 B / A2 / C / F1 / E1 / F2 / L1
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 # -*- coding: utf-8 -*-
 """T05 补充攻击面
 1. 故障注入 DFA（减轮末轮，2 次故障恢复一列 4 字节）
