@@ -374,17 +374,24 @@ def derive_pbox(head, r, used=None):
     返回 (pb, pi)，pi[pb[j]]=j。
     """
     prk = hmac.new(b"TWILL-P-v1-DOMAIN", head, hashlib.sha256).digest()
-    # 列完备构造下单 16-循环命中率较低（经验 ~1/60），预留 512 次尝试 / 8192 B 流
-    stream = b"".join(hashlib.sha256(prk + b"TWILL-P" + bytes([r]) + bytes([ctr])).digest()
-                      for ctr in range(256))
+    # v0.12.1.0（P9）：流惰性生成 —— 平均 ~18 次尝试只需 ~7 个 SHA256（原为固定 256 个）
+    # 字节顺序与整段流完全一致 ⇒ 派生结果不变（KAT 不变）
+    buf = bytearray()
     L = [[(c + col) % 4 for col in range(4)] for c in range(4)]
+
+    def _sb(i):
+        while len(buf) <= i:
+            ctr = len(buf) // 32
+            buf.extend(hashlib.sha256(prk + b"TWILL-P" + bytes([r]) + bytes([ctr])).digest())
+        return buf[i]
+
     for attempt in range(512):
         base = attempt * 12; off = base
         pb = []
         for c in range(4):
             cols = [0, 1, 2, 3]
             for i in range(3, 0, -1):
-                j = stream[off] % (i + 1); off += 1
+                j = _sb(off) % (i + 1); off += 1
                 cols[i], cols[j] = cols[j], cols[i]
             pb += [4*col + L[c][col] for col in cols]
         assert sorted(pb) == list(range(16)), "拉丁方构造必须双射"
@@ -452,7 +459,14 @@ def dyn_ctx(rk):
                 tab = bytes(a2[pe2[a1[pe1[v ^ k1]] ^ k2]] ^ beta for v in range(256))
             assert sorted(tab) == list(range(256)), "动态盒必须为双射"
             S[r][t], SI[r][t] = bytes(tab), bytes(invert_sbox(tab))
-    return dict(S=S, SI=SI, PB=PB, PBI=PBI)
+    # v0.12.1.0（P8）：每轮折入 Q_r 的 MDS 位矩阵，预打包成 128 行 × 2 uint64
+    # 正向 F_r[i][p] = MDS_FWD[i][PBI_r[p]]；逆向 F_r⁻¹[i][q] = MDS_BWD[PBI_r[i]][q]
+    PF, PBK = {}, {}
+    for rr in PB:
+        pbi = np.asarray(PBI[rr], dtype=np.intp)
+        PF[rr] = _pack_rows(_MDS_BITS_FWD[:, pbi])
+        PBK[rr] = _pack_rows(_MDS_BITS_BWD[pbi])
+    return dict(S=S, SI=SI, PB=PB, PBI=PBI, PF=PF, PBK=PBK)
 
 # ============ 恒时查表（v0.11.7：默认查表实现改为 oblivious 全表扫描） ============
 # 旧 bytes.translate 虽是 256 项表，但内部存在数据相关索引 ⇒ cache-timing 面。
@@ -608,7 +622,7 @@ CT_PERMUTE_DEFAULT = True        # False ⇒ 回退旧查表 P 层（非恒时�
 # 注意：这不是唯一的故障注入防御，也无法防物理毛刺本身——只能检出并丢弃。
 FAULT_CHECK_DEFAULT = True
 
-# v0.12.0.0（L1）：批量路径的块数（B=64 时 5.6× 加速，52.5 KiB/s）
+# v0.12.0.0（L1）：批量路径的块数；v0.12.1.0（P8）后 P 层 22.7 µs/块（原 ~74）
 BATCH_BLOCKS = 64
 _CT_IDX16 = np.arange(16, dtype=np.uint8)
 _CT_LSH8 = np.arange(8, dtype=np.uint8)
@@ -632,27 +646,52 @@ _MDS_BITS_FWD = _build_mds_bits(MDS_FWD)
 _MDS_BITS_BWD = _build_mds_bits(MDS_BWD)
 
 
+def _pack_rows(MB):
+    """位矩阵 (16,16,8,8) → 128 行 × 2 个 uint64 (lo, hi)，行序 (i,k)、列序 (j,l)。"""
+    rows = MB.transpose(0, 2, 1, 3).reshape(128, 128)
+    pk = np.packbits(rows, axis=1).view(np.uint64)
+    return pk[:, 0].copy(), pk[:, 1].copy()
+
+
+def _popcount64(x):
+    """uint64 向量 popcount：恒时、无查表；numpy>=2 用 bitwise_count，否则位技巧。"""
+    if hasattr(np, "bitwise_count"):
+        return np.bitwise_count(x)
+    x = x - ((x >> np.uint64(1)) & np.uint64(0x5555555555555555))
+    x = (x & np.uint64(0x3333333333333333)) + ((x >> np.uint64(2)) & np.uint64(0x3333333333333333))
+    x = (x + (x >> np.uint64(4))) & np.uint64(0x0F0F0F0F0F0F0F0F)
+    return ((x * np.uint64(0x0101010101010101)) >> np.uint64(56)).astype(np.uint8)
+
+
+_PACK_FWD = _pack_rows(_MDS_BITS_FWD)
+_PACK_BWD = _pack_rows(_MDS_BITS_BWD)
+
+
+def _bits_to_pack(b):
+    """(16,) uint8 → 128 位 → 2×uint64（位序与 _pack_rows 的列序一致）。"""
+    S = ((b[:, None] >> _CT_LSH8) & 1).astype(np.uint8).reshape(128)
+    x = np.packbits(S).view(np.uint64)
+    return x[0], x[1]
+
+
 def _permute_ct(x, inv=False, r=0, dc=None):
-    """恒时 P 层：oblivious gather + 位级 MDS 乘，全程无秘密索引。"""
+    """恒时 P 层（v0.12.1.0 P8）：位打包 MDS 乘 + 每轮折叠位矩阵（Q_r 已折入）。
+
+    正/逆每轮矩阵已在 dyn_ctx 里预打包（128 行 × 2 uint64）：
+        正向   F_r = MDS_FWD · Q_r  ⇒ F_r[i][p] = MDS_FWD[i][PBI_r[p]]
+        逆向   F_r⁻¹ = Q_r⁻¹ · MDS_BWD ⇒ F_r⁻¹[i][q] = MDS_BWD[PBI_r[i]][q]
+    运行时只做 AND + popcount + XOR（np.bitwise_count）：无秘密索引、无 gather。
+    dc=None ⇒ 静态折叠 MDS（无 Q_r），与旧路径等价。
+    """
     b = np.frombuffer(x.to_bytes(16, "big"), dtype=np.uint8)
-    if not inv:
-        if dc:
-            pb = np.frombuffer(bytes(dc["PB"][r]), dtype=np.uint8)
-            eq = (pb[:, None] == _CT_IDX16[None, :]).astype(np.uint8)   # (16,16) 恒定形状
-            src = (eq * b[None, :]).sum(axis=1, dtype=np.uint16).astype(np.uint8)
-        else:
-            src = b
-        S = ((src[:, None] >> _CT_LSH8) & 1).astype(np.uint16)          # (16,8) 位平面
-        OB = (np.einsum("ijkl,jl->ik", _MDS_BITS_FWD.astype(np.uint16), S) & 1).astype(np.uint8)
-        return int.from_bytes(((OB << _CT_LSH8).sum(axis=1)).astype(np.uint8).tobytes(), "big")
-    S = ((b[:, None] >> _CT_LSH8) & 1).astype(np.uint16)
-    OB = (np.einsum("ijkl,jl->ik", _MDS_BITS_BWD.astype(np.uint16), S) & 1).astype(np.uint8)
-    t = ((OB << _CT_LSH8).sum(axis=1)).astype(np.uint8)
+    xlo, xhi = _bits_to_pack(b)
     if dc:
-        pbi = np.frombuffer(bytes(dc["PBI"][r]), dtype=np.uint8)
-        eq = (pbi[:, None] == _CT_IDX16[None, :]).astype(np.uint8)
-        t = (eq * t[None, :]).sum(axis=1, dtype=np.uint16).astype(np.uint8)
-    return int.from_bytes(t.tobytes(), "big")
+        lo, hi = dc["PBK"][r] if inv else dc["PF"][r]
+    else:
+        lo, hi = _PACK_BWD if inv else _PACK_FWD
+    p = (_popcount64(lo & xlo) + _popcount64(hi & xhi)) & 1
+    OB = p.astype(np.uint8).reshape(16, 8)
+    return int.from_bytes(((OB << _CT_LSH8).sum(axis=1)).astype(np.uint8).tobytes(), "big")
 
 
 def _permute_legacy(x, inv=False, r=0, dc=None):
@@ -926,25 +965,18 @@ def _sub_bytes_batch(Bv, r, dc, inv=False):
 
 
 def _permute_batch(Bv, r, dc, inv=False):
-    """批量恒时 P 层：Bv 为 (B,16) uint8，返回 (B,16) uint8。无秘密索引。"""
-    MB = _MDS_BITS_BWD if inv else _MDS_BITS_FWD
-    if not inv:
-        if dc:
-            pb = np.frombuffer(bytes(dc["PB"][r]), dtype=np.uint8)
-            eq = (pb[:, None] == _CT_IDX16[None, :]).astype(np.uint8)     # (16,16) 恒定
-            src = (eq[None, :, :] * Bv[:, None, :]).sum(axis=2, dtype=np.uint16).astype(np.uint8)
-        else:
-            src = Bv
+    """批量恒时 P 层（P8）：位打包 MDS 乘，Bv 为 (B,16) uint8 → (B,16)。无秘密索引。"""
+    B = Bv.shape[0]
+    S = ((Bv[:, :, None] >> _CT_LSH8[None, None, :]) & 1).astype(np.uint8)   # (B,16,8)
+    xb = np.packbits(S.reshape(B, 128), axis=1).view(np.uint64)              # (B,2)
+    xlo, xhi = xb[:, 0], xb[:, 1]
+    if dc:
+        lo, hi = dc["PBK"][r] if inv else dc["PF"][r]
     else:
-        src = Bv
-    S = ((src[:, :, None] >> _CT_LSH8[None, None, :]) & 1).astype(np.uint16)  # (B,16,8)
-    OB = (np.tensordot(S, MB.astype(np.uint16), axes=([1, 2], [1, 3])) & 1).astype(np.uint8)
-    t = ((OB << _CT_LSH8[None, None, :]).sum(axis=2)).astype(np.uint8)
-    if inv and dc:
-        pbi = np.frombuffer(bytes(dc["PBI"][r]), dtype=np.uint8)
-        eq = (pbi[:, None] == _CT_IDX16[None, :]).astype(np.uint8)
-        t = (eq[None, :, :] * t[:, None, :]).sum(axis=2, dtype=np.uint16).astype(np.uint8)
-    return t
+        lo, hi = _PACK_BWD if inv else _PACK_FWD
+    p = (_popcount64(lo[None, :] & xlo[:, None]) + _popcount64(hi[None, :] & xhi[:, None])) & 1
+    OB = p.astype(np.uint8).reshape(B, 16, 8)
+    return ((OB << _CT_LSH8[None, None, :]).sum(axis=2)).astype(np.uint8)
 
 
 def encrypt_blocks_batch(blocks, master, rk=None, dc=None, fault_check=False):
@@ -980,7 +1012,6 @@ def encrypt_blocks_batch(blocks, master, rk=None, dc=None, fault_check=False):
         Bv ^= np.frombuffer(rk[r].to_bytes(16, "big"), dtype=np.uint8)[None, :]
     out = Bv
     if fault_check:
-        chk = _permute_batch(saved, saved_r, dc) if False else None
         st = saved
         for r in range(saved_r, ROUNDS + 1):
             st = _sub_bytes_batch(st, r, dc)

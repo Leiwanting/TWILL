@@ -467,6 +467,20 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.12.1.0 — 位打包 P 层 + 惰性 Pbox 派生（MINOR，KAT 不变）
+
+**Changed**
+- **P8**：`_permute_ct` / `_permute_batch` 改位打包（128 行 × 2 uint64 + `np.bitwise_count`）；`dyn_ctx` 预打包每轮 `MDS_FWD·Q_r` 位矩阵（`PF` / `PBK`），去掉 oblivious gather。
+- **P9**：`derive_pbox` 流改惰性生成（原每轮固定 256 个 SHA256 → 平均 ~7 个）。
+- **P11**：删 `encrypt_blocks_batch` 一行死代码；修正 `BATCH_BLOCKS` 注释；修正 t02 的 dyn_ctx 冷派生计时（原 30 次循环只有第 1 次冷）。
+
+**实测**
+- `_permute_ct` 73.8 → **22.7 µs/块**（3.2×）；逆 25.8 µs
+- `derive_pbox` 17 轮 6.72 → **1.76 ms**；`dyn_ctx` 冷派生 20.7 → 14.6 ms
+- KAT 逐字节不变
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |

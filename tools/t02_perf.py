@@ -33,8 +33,11 @@ t = bench(lambda: T.key_schedule(K0), 200)
 log(f"  key_schedule (256→17×128)          : {t*1e3:8.3f} ms")
 rk = T.key_schedule(K0)
 T.dyn_ctx(tuple(rk))                     # 预热 lru_cache
-T.dyn_ctx.cache_clear()
-t = bench(lambda: T.dyn_ctx(tuple(rk)), 30, warm=0)
+_tt = []
+for _i in range(5):                      # v0.12.1.0：每次清缓存后单独计时再取中位
+    T.dyn_ctx.cache_clear()
+    _t0 = time.perf_counter(); T.dyn_ctx(tuple(rk)); _tt.append(time.perf_counter() - _t0)
+t = statistics.median(_tt)
 log(f"  dyn_ctx 冷派生 (16 轮×2 盒+17 排列) : {t*1e3:8.3f} ms   ← 每次换密钥必付")
 log(f"  dyn_ctx 命中 lru_cache             : {bench(lambda: T.dyn_ctx(tuple(rk)), 2000)*1e6:8.3f} us")
 log(f"  _siv_keys (HMAC+2×SHA256)          : {bench(lambda: T._siv_keys(K0), 2000)*1e6:8.3f} us")
