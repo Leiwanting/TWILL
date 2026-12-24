@@ -80,6 +80,10 @@ public final class TWILL {
         System.out.println("SEAL " + h(sealed));
         System.out.println("OPEN " + h(open(k1, nonce, sealed, "TWILL-128-aad".getBytes())));
         System.out.println("DEC " + (Arrays.equals(decryptBlock(encryptBlock(hexBytes("00112233445566778899AABBCCDDEEFF"), k1), k1), hexBytes("00112233445566778899AABBCCDDEEFF")) ? "OK" : "FAIL"));
+        byte[] mp = hexBytes("00112233445566778899AABBCCDDEEFF");
+        byte[] mc = encryptBlock(mp, k1);
+        System.out.println("MASKED1 " + (Arrays.equals(encryptBlockMasked(mp, k1, 1, new java.util.Random(1)), mc) ? "OK" : "FAIL"));
+        System.out.println("MASKED2 " + (Arrays.equals(encryptBlockMasked(mp, k1, 2, new java.util.Random(2)), mc) ? "OK" : "FAIL"));
     }
 
     // ------------------------------------------------------------------ GF(2^8)
@@ -105,6 +109,31 @@ public final class TWILL {
     }
 
     public static int gfInv(int x) { return x == 0 ? 0 : gfPow(x, 254); }
+
+    /** 常数时间 GF(2^8) 乘法（无秘密分支）。 */
+    public static int gfMulCt(int a, int b) {
+        int r = 0;
+        for (int i = 0; i < 8; i++) {
+            r ^= (-(b & 1)) & a;
+            int hi = -(a >>> 7) & 0x1D;
+            a = ((a << 1) & 0xFF) ^ hi;
+            b >>>= 1;
+        }
+        return r;
+    }
+
+    /** 常数时间 8-bit 查表：全表扫描 + 掩码选择（无秘密索引）。 */
+    public static int ctLookup(int[] tab, int x) {
+        int r = 0;
+        for (int i = 0; i < 256; i++) {
+            int m = ((i ^ x) - 1) >> 31;      // -1 iff i==x
+            r ^= m & tab[i];
+        }
+        return r & 0xFF;
+    }
+
+    /** 常数时间相等掩码：a==b 返回 -1，否则 0。 */
+    private static int maskEq(int a, int b) { return ((a ^ b) - 1) >> 31; }
 
     private static int[][] invertMatrix(int[][] m) {
         int n = m.length;
@@ -133,7 +162,8 @@ public final class TWILL {
     // --------------------------------------------------------------- key schedule
     private static int subWord32(int x) {
         int b0 = (x >>> 24) & 255, b1 = (x >>> 16) & 255, b2 = (x >>> 8) & 255, b3 = x & 255;
-        return (S0[b0] << 24) | (S1[b1] << 16) | (S0[b2] << 8) | S1[b3];
+        return (ctLookup(S0, b0) << 24) | (ctLookup(S1, b1) << 16)
+             | (ctLookup(S0, b2) << 8) | ctLookup(S1, b3);
     }
 
     private static int rotl32(int x, int n) { return Integer.rotateLeft(x, n); }
@@ -187,6 +217,7 @@ public final class TWILL {
     private static final class Ctx {
         int[][] rk;               // 17 x 16
         int[][][] sbox = new int[ROUNDS + 1][2][256];
+        int[][][] sboxInv = new int[ROUNDS + 1][2][256];
         int[][] pb = new int[ROUNDS + 1][16], pbi = new int[ROUNDS + 1][16];
         int[][] rp = new int[ROUNDS + 1][16], rpi = new int[ROUNDS + 1][16];
     }
@@ -226,6 +257,9 @@ public final class TWILL {
                     tab[v] = a1[p] ^ beta;
                 }
                 c.sbox[r][t] = tab;
+                int[] inv = new int[256];
+                for (int i = 0; i < 256; i++) inv[tab[i]] = i;
+                c.sboxInv[r][t] = inv;
             }
         }
         return c;
@@ -417,11 +451,12 @@ public final class TWILL {
     }
 
     // --------------------------------------------------------------- round layer
+    /** 恒时 S 层：全表扫描 + 掩码选择（v0.11.7 口径的 Java 版）。 */
     private static void subBytes(int[] st, int r, Ctx c, boolean inv) {
         for (int i = 0; i < 16; i++) {
             int t = WEAVE[(i + 4 * (r % 4)) % 16];
-            int[] tab = c.sbox[r][t];
-            st[i] = inv ? invSbox(tab)[st[i]] : tab[st[i]];
+            int[] tab = inv ? c.sboxInv[r][t] : c.sbox[r][t];
+            st[i] = ctLookup(tab, st[i]);
         }
     }
 
@@ -437,7 +472,7 @@ public final class TWILL {
         int[] pb = c.pb[r], pbi = c.pbi[r], rp = c.rp[r];
         for (int i = 0; i < 16; i++) {
             int acc = 0;
-            for (int p = 0; p < 16; p++) acc ^= gfMul(MDS_FWD[rp[i]][pbi[p]], x[p]);
+            for (int p = 0; p < 16; p++) acc ^= gfMulCt(MDS_FWD[rp[i]][pbi[p]], x[p]);
             y[i] = acc;
         }
         return y;
@@ -448,7 +483,7 @@ public final class TWILL {
         int[] pbi = c.pbi[r], rp = c.rp[r];
         for (int i = 0; i < 16; i++) {
             int acc = 0;
-            for (int q = 0; q < 16; q++) acc ^= gfMul(MDS_BWD[pbi[i]][rp[q]], y[q]);
+            for (int q = 0; q < 16; q++) acc ^= gfMulCt(MDS_BWD[pbi[i]][rp[q]], y[q]);
             x[i] = acc;
         }
         return x;
@@ -498,6 +533,131 @@ public final class TWILL {
         st = permuteInv(st, 0, c);
         st = xor(st, rk[0]);
         return fromState(st);
+    }
+
+    // ---------------------------------------------------------- masked (ISW)
+    static final class ISW {
+        final int d, n; final java.util.Random rng;
+        long nAnd = 0, nXor = 0, nRand = 0;
+        ISW(int d, java.util.Random rng) { this.d = d; this.n = d + 1; this.rng = rng; }
+        int[] share(int v) {
+            int[] s = new int[n]; int x = 0;
+            for (int i = 0; i < d; i++) { s[i] = rng.nextInt(256); x ^= s[i]; }
+            s[d] = (v ^ x) & 255;
+            return s;
+        }
+        static int unshare(int[] s) { int x = 0; for (int v : s) x ^= v; return x; }
+        int[] and(int[] a, int[] b) {
+            int[] c = new int[n];
+            for (int i = 0; i < n; i++) c[i] = a[i] & b[i];
+            nAnd += n;
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++) {
+                    int r = rng.nextInt(2);
+                    nRand++;
+                    c[i] ^= r ^ (a[i] & b[j]);
+                    c[j] ^= r ^ (a[j] & b[i]);
+                    nAnd += 2; nXor += 4;
+                }
+            return c;
+        }
+        int[][] evalAnf(int[][][] anf, int[][] X) {
+            int[][] Y = new int[8][n];
+            for (int k = 0; k < 8; k++)
+                for (int[] mono : anf[k]) {
+                    if (mono.length == 0) { Y[k][0] ^= 1; nXor++; continue; }
+                    int[] v = X[mono[0]].clone();
+                    for (int t = 1; t < mono.length; t++) v = and(v, X[mono[t]]);
+                    for (int q = 0; q < n; q++) Y[k][q] ^= v[q];
+                    nXor += n;
+                }
+            return Y;
+        }
+    }
+
+    /** ANF of an S-box (Möbius). Returns per output bit a list of monomials (arrays of bit indices). */
+    static int[][][] anfCircuit(int[] sbox) {
+        int[][][] out = new int[8][][];
+        for (int k = 0; k < 8; k++) {
+            int[] c = new int[256];
+            for (int x = 0; x < 256; x++) c[x] = (sbox[x] >> k) & 1;
+            for (int i = 0; i < 8; i++)
+                for (int m = 0; m < 256; m++)
+                    if ((m & (1 << i)) != 0) c[m] ^= c[m ^ (1 << i)];
+            int cnt = 0;
+            for (int m = 0; m < 256; m++) if (c[m] != 0) cnt++;
+            int[][] mono = new int[cnt][];
+            int p = 0;
+            for (int m = 0; m < 256; m++) if (c[m] != 0) {
+                int[] mm = new int[Integer.bitCount(m)];
+                int b = 0;
+                for (int j = 0; j < 8; j++) if ((m >> j & 1) != 0) mm[b++] = j;
+                mono[p++] = mm;
+            }
+            out[k] = mono;
+        }
+        return out;
+    }
+
+    private static int[][] permuteMasked(int[][] st, int r, Ctx c, ISW isw) {
+        int n = isw.n;
+        int[] pb = c.pb[r], rp = c.rp[r];
+        int[][] src = new int[16][n];
+        for (int j = 0; j < 16; j++)
+            for (int p = 0; p < 16; p++) {
+                int m = maskEq(pb[j], p);
+                for (int q = 0; q < n; q++) src[j][q] ^= m & st[p][q];
+            }
+        int[][] o = new int[16][n];
+        for (int i = 0; i < 16; i++)
+            for (int j = 0; j < 16; j++) {
+                int coef = MDS_FWD[i][j];
+                for (int q = 0; q < n; q++) o[i][q] ^= gfMulCt(coef, src[j][q]);
+            }
+        int[][] out = new int[16][n];
+        for (int i = 0; i < 16; i++)
+            for (int p = 0; p < 16; p++) {
+                int m = maskEq(rp[i], p);
+                for (int q = 0; q < n; q++) out[i][q] ^= m & o[p][q];
+            }
+        return out;
+    }
+
+    /** d 阶 ISW 掩码加密（与 encryptBlock 输出逐字节等价）。 */
+    public static byte[] encryptBlockMasked(byte[] pt, byte[] key, int d, java.util.Random rng) throws Exception {
+        int[][] rk = keySchedule(key);
+        Ctx c = dynCtx(rk);
+        ISW isw = new ISW(d, rng);
+        int[][] st = new int[16][];
+        for (int i = 0; i < 16; i++) st[i] = isw.share(pt[i] & 255);
+        for (int i = 0; i < 16; i++) st[i][0] ^= rk[0][i];
+        if (true) st = permuteMasked(st, 0, c, isw);       // INITIAL_P
+        int[][][][][] anfs = new int[ROUNDS + 1][2][][][];
+        for (int r = 1; r <= ROUNDS; r++)
+            for (int t = 0; t < 2; t++) anfs[r][t] = anfCircuit(c.sbox[r][t]);
+        for (int r = 1; r <= ROUNDS; r++) {
+            int[][] o = new int[16][];
+            for (int i = 0; i < 16; i++) {
+                int t = WEAVE[(i + 4 * (r % 4)) % 16];
+                int[][] X = new int[8][d + 1];
+                for (int k = 0; k < 8; k++)
+                    for (int q = 0; q <= d; q++) X[k][q] = (st[i][q] >> k) & 1;
+                int[][] Y = isw.evalAnf(anfs[r][t], X);
+                int[] sh = new int[d + 1];
+                for (int q = 0; q <= d; q++) {
+                    int v = 0;
+                    for (int k = 0; k < 8; k++) v |= Y[k][q] << k;
+                    sh[q] = v;
+                }
+                o[i] = sh;
+            }
+            st = o;
+            if (r < ROUNDS) st = permuteMasked(st, r, c, isw);
+            for (int i = 0; i < 16; i++) st[i][0] ^= rk[r][i];
+        }
+        byte[] out = new byte[16];
+        for (int i = 0; i < 16; i++) out[i] = (byte) ISW.unshare(st[i]);
+        return out;
     }
 
     // ------------------------------------------------------------------ CTR/AEAD

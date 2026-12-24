@@ -63,6 +63,31 @@ fn gf_inv(x: u8) -> u8 {
     }
 }
 
+/// 常数时间 GF(2^8) 乘法（无秘密分支）。
+fn gf_mul_ct(mut a: u8, mut b: u8) -> u8 {
+    let mut r = 0u8;
+    for _ in 0..8 {
+        r ^= 0u8.wrapping_sub(b & 1) & a;
+        let hi = 0u8.wrapping_sub(a >> 7) & 0x1D;
+        a = (a << 1) ^ hi;
+        b >>= 1;
+    }
+    r
+}
+
+/// 常数时间 8-bit 查表：全表扫描 + 掩码选择。
+fn ct_lookup(tab: &[u8; 256], x: u8) -> u8 {
+    let mut r = 0u8;
+    for i in 0..256 {
+        let d = (i as u8) ^ x;
+        let m = ((d as i32 - 1) >> 31) as u8;   // 0xFF if d==0 else 0
+        r ^= m & tab[i];
+    }
+    r
+}
+
+fn mask_eq(a: u8, b: u8) -> u8 { ((((a ^ b) as i32) - 1) >> 31) as u8 }
+
 struct Tables {
     mds_fwd: [[u8; 16]; 16],
     mds_bwd: [[u8; 16]; 16],
@@ -216,11 +241,12 @@ fn rotl32(x: u32, n: u32) -> u32 {
 }
 
 fn sub_word32(x: u32, s0: &[u8; 256], s1: &[u8; 256]) -> u32 {
-    let b0 = ((x >> 24) & 255) as usize;
-    let b1 = ((x >> 16) & 255) as usize;
-    let b2 = ((x >> 8) & 255) as usize;
-    let b3 = (x & 255) as usize;
-    ((s0[b0] as u32) << 24) | ((s1[b1] as u32) << 16) | ((s0[b2] as u32) << 8) | (s1[b3] as u32)
+    let b0 = ((x >> 24) & 255) as u8;
+    let b1 = ((x >> 16) & 255) as u8;
+    let b2 = ((x >> 8) & 255) as u8;
+    let b3 = (x & 255) as u8;
+    ((ct_lookup(s0, b0) as u32) << 24) | ((ct_lookup(s1, b1) as u32) << 16)
+        | ((ct_lookup(s0, b2) as u32) << 8) | (ct_lookup(s1, b3) as u32)
 }
 
 fn rc_word(r: u32, i: u32, s0: &[u8; 256], s1: &[u8; 256]) -> u32 {
@@ -597,11 +623,8 @@ fn sub_bytes(st: &mut [u8; 16], r: usize, ctx: &Ctx, inv: bool) {
     for i in 0..16 {
         let t = ((i + 4 * (r % 4)) % 16) as usize;
         let tt = ctx_weave(t);
-        if inv {
-            st[i] = ctx.sbox_inv[r][tt][st[i] as usize];
-        } else {
-            st[i] = ctx.sbox[r][tt][st[i] as usize];
-        }
+        let tab = if inv { &ctx.sbox_inv[r][tt] } else { &ctx.sbox[r][tt] };
+        st[i] = ct_lookup(tab, st[i]);
     }
 }
 fn ctx_weave(i: usize) -> usize {
@@ -614,7 +637,7 @@ fn permute_fwd(x: &[u8; 16], r: usize, ctx: &Ctx, tb: &Tables) -> [u8; 16] {
     for i in 0..16 {
         let mut acc = 0u8;
         for p in 0..16 {
-            acc ^= gf_mul(tb.mds_fwd[ctx.rp[r][i] as usize][ctx.pbi[r][p] as usize], x[p]);
+            acc ^= gf_mul_ct(tb.mds_fwd[ctx.rp[r][i] as usize][ctx.pbi[r][p] as usize], x[p]);
         }
         y[i] = acc;
     }
@@ -625,7 +648,7 @@ fn permute_inv(y: &[u8; 16], r: usize, ctx: &Ctx, tb: &Tables) -> [u8; 16] {
     for i in 0..16 {
         let mut acc = 0u8;
         for q in 0..16 {
-            acc ^= gf_mul(tb.mds_bwd[ctx.pbi[r][i] as usize][ctx.rp[r][q] as usize], y[q]);
+            acc ^= gf_mul_ct(tb.mds_bwd[ctx.pbi[r][i] as usize][ctx.rp[r][q] as usize], y[q]);
         }
         x[i] = acc;
     }
@@ -777,6 +800,145 @@ fn ctr_stream(key: &[u8; 32], nonce: &[u8; 12], nblocks: usize, s0: &[u8; 256], 
     out
 }
 
+
+// ------------------------------------------------------------------ masked (ISW)
+struct Rng { s: u64 }
+impl Rng {
+    fn new(seed: u64) -> Self { Rng { s: seed | 1 } }
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.s;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+        self.s = x; x
+    }
+    fn byte(&mut self) -> u8 { (self.next_u64() >> 32) as u8 }
+    fn bit(&mut self) -> u8 { ((self.next_u64() >> 32) as u8) & 1 }
+}
+
+fn isw_share(rng: &mut Rng, d: usize, v: u8) -> Vec<u8> {
+    let mut s = vec![0u8; d + 1];
+    let mut x = 0u8;
+    for i in 0..d { s[i] = rng.byte(); x ^= s[i]; }
+    s[d] = v ^ x;
+    s
+}
+fn isw_unshare(s: &[u8]) -> u8 { let mut x = 0u8; for v in s { x ^= *v; } x }
+
+fn isw_and(rng: &mut Rng, a: &[u8], b: &[u8]) -> Vec<u8> {
+    let n = a.len();
+    let mut c = vec![0u8; n];
+    for i in 0..n { c[i] = a[i] & b[i]; }
+    for i in 0..n {
+        for j in i + 1..n {
+            let r = rng.bit();
+            c[i] ^= r ^ (a[i] & b[j]);
+            c[j] ^= r ^ (a[j] & b[i]);
+        }
+    }
+    c
+}
+
+/// ANF of an S-box (Möbius): for each output bit, a list of monomials (bit indices).
+fn anf_circuit(sbox: &[u8; 256]) -> Vec<Vec<Vec<usize>>> {
+    let mut out = Vec::with_capacity(8);
+    for k in 0..8 {
+        let mut c = [0u8; 256];
+        for x in 0..256 { c[x] = (sbox[x] >> k) & 1; }
+        for i in 0..8 {
+            for m in 0..256 {
+                if (m >> i) & 1 != 0 { c[m] ^= c[m ^ (1 << i)]; }
+            }
+        }
+        let mut monos = Vec::new();
+        for m in 0..256 {
+            if c[m] != 0 {
+                let mut mm = Vec::new();
+                for j in 0..8 { if (m >> j) & 1 != 0 { mm.push(j); } }
+                monos.push(mm);
+            }
+        }
+        out.push(monos);
+    }
+    out
+}
+
+fn eval_anf(rng: &mut Rng, anf: &Vec<Vec<Vec<usize>>>, x: &Vec<Vec<u8>>, n: usize) -> Vec<Vec<u8>> {
+    let mut y = vec![vec![0u8; n]; 8];
+    for k in 0..8 {
+        for mono in &anf[k] {
+            if mono.is_empty() { y[k][0] ^= 1; continue; }
+            let mut v = x[mono[0]].clone();
+            for t in 1..mono.len() { v = isw_and(rng, &v, &x[mono[t]]); }
+            for q in 0..n { y[k][q] ^= v[q]; }
+        }
+    }
+    y
+}
+
+fn permute_masked(st: &Vec<Vec<u8>>, r: usize, ctx: &Ctx, tb: &Tables, n: usize) -> Vec<Vec<u8>> {
+    let pb = &ctx.pb[r];
+    let rp = &ctx.rp[r];
+    let mut src = vec![vec![0u8; n]; 16];
+    for j in 0..16 {
+        for p in 0..16 {
+            let m = mask_eq(pb[j], p as u8);
+            for q in 0..n { src[j][q] ^= m & st[p][q]; }
+        }
+    }
+    let mut o = vec![vec![0u8; n]; 16];
+    for i in 0..16 {
+        for j in 0..16 {
+            let coef = tb.mds_fwd[i][j];
+            for q in 0..n { o[i][q] ^= gf_mul_ct(coef, src[j][q]); }
+        }
+    }
+    let mut out = vec![vec![0u8; n]; 16];
+    for i in 0..16 {
+        for p in 0..16 {
+            let m = mask_eq(rp[i], p as u8);
+            for q in 0..n { out[i][q] ^= m & o[p][q]; }
+        }
+    }
+    out
+}
+
+fn encrypt_block_masked(pt: &[u8; 16], key: &[u8; 32], d: usize, seed: u64, s0: &[u8; 256], s1: &[u8; 256], latin: &[[[u8; 4]; 4]], tb: &Tables) -> [u8; 16] {
+    let rk = key_schedule(key, s0, s1);
+    let ctx = dyn_ctx(rk, latin);
+    let mut rng = Rng::new(seed);
+    let n = d + 1;
+    let mut st: Vec<Vec<u8>> = (0..16).map(|i| isw_share(&mut rng, d, pt[i])).collect();
+    for i in 0..16 { st[i][0] ^= ctx.rk[0][i]; }
+    st = permute_masked(&st, 0, &ctx, tb, n);
+    let mut anfs = Vec::new();
+    for r in 1..=ROUNDS {
+        anfs.push([anf_circuit(&ctx.sbox[r][0]), anf_circuit(&ctx.sbox[r][1])]);
+    }
+    for r in 1..=ROUNDS {
+        let mut o: Vec<Vec<u8>> = vec![vec![0u8; n]; 16];
+        for i in 0..16 {
+            let t = ctx_weave((i + 4 * (r % 4)) % 16);
+            let mut x = vec![vec![0u8; n]; 8];
+            for k in 0..8 {
+                for q in 0..n { x[k][q] = (st[i][q] >> k) & 1; }
+            }
+            let y = eval_anf(&mut rng, &anfs[r - 1][t], &x, n);
+            let mut sh = vec![0u8; n];
+            for q in 0..n {
+                let mut v = 0u8;
+                for k in 0..8 { v |= y[k][q] << k; }
+                sh[q] = v;
+            }
+            o[i] = sh;
+        }
+        st = o;
+        if r < ROUNDS { st = permute_masked(&st, r, &ctx, tb, n); }
+        for i in 0..16 { st[i][0] ^= ctx.rk[r][i]; }
+    }
+    let mut out = [0u8; 16];
+    for i in 0..16 { out[i] = isw_unshare(&st[i]); }
+    out
+}
+
 fn main() {
     let s0v = hex_to_vec(S0_HEX);
     let s1v = hex_to_vec(S1_HEX);
@@ -802,6 +964,8 @@ fn main() {
     println!("KAT {}", to_hex(&encrypt_block(&pt3, &k3, &s0, &s1, &latin, &tb)));
     let c1 = encrypt_block(&pt1, &k1, &s0, &s1, &latin, &tb);
     println!("DEC {}", if decrypt_block(&c1, &k1, &s0, &s1, &latin, &tb) == pt1 { "OK" } else { "FAIL" });
+    println!("MASKED1 {}", if encrypt_block_masked(&pt1, &k1, 1, 1, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
+    println!("MASKED2 {}", if encrypt_block_masked(&pt1, &k1, 2, 2, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
     let mut nonce = [0u8; 12];
     nonce.copy_from_slice(&hex_to_vec("00112233445566778899AABB"));
     println!("CTR {}", to_hex(&ctr_stream(&k1, &nonce, 2, &s0, &s1, &latin, &tb)));

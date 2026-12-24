@@ -621,6 +621,14 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 13 — ports 补齐恒时 + 掩码（三端同功能）
+
+- Java/Rust：默认 S 层改全表扫描+掩码选择（ctLookup）；P 层/密钥编排改无分支 gfMulCt、恒定 sub_word32
+- Java/Rust：新增 ISW d 阶掩码路径 `encryptBlockMasked` / `encrypt_block_masked`（ANF 求值，d=1,2 输出与 encryptBlock 相等 → `MASKED1/2 OK`）
+- ports/check_kat.sh 双端字节级输出一致（含 MASKED 行）
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |

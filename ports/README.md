@@ -13,6 +13,16 @@ Both ports implement: key schedule (STIR=6, fold), dynamic S-boxes
 post-permutation, 16x16 Cauchy MDS, SIV+CTR AEAD.  Decryption is included
 (`DEC OK` printed).
 
+Also ported (same as Python default):
+- **constant-time path** (default): S layer = full-table scan + mask selection
+  (`ctLookup` / `ct_lookup`), P layer / key schedule use branchless GF(2^8)
+  multiplication and constant-time `sub_word32`;
+- **ISW masked path**: `encryptBlockMasked(pt, key, d, rng)` / 
+  `encrypt_block_masked(.., d, seed, ..)` — d-th order Boolean masking with
+  ANF evaluation of the dynamic S-boxes; `MASKED1 OK` / `MASKED2 OK` for d=1,2.
+  (The demo RNGs — `java.util.Random` / xorshift64 — are **not** CSPRNGs; use
+  `SecureRandom` / an OS RNG for real masking.)
+
 KAT output (same for both):
 
 ```
