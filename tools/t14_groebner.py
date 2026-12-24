@@ -71,15 +71,15 @@ log(f"构造 {len(polys)} 条二元多项式")
 
 # 截断尝试：先只用 x 侧（消元 y）不可行；这里直接 groebner，加超时
 def handler(signum, frame): raise TimeoutError()
-signal.signal(signal.SIGALRM, handler); signal.alarm(90)
+signal.signal(signal.SIGALRM, handler); signal.alarm(1800)
 try:
-    G = sp.groebner([p.as_expr() for p in polys], *xs, *ys, order='grevlex', modulus=2)
+    G = sp.groebner([p.as_expr() for p in polys], *xs, *ys, order='grevlex', modulus=2, method='f5b')
     signal.alarm(0)
     log(f"gröbner 完成: 基大小 = {len(G.exprs)}; 首项数 = {len(G)}")
     log("  （仅报告规模；完整解法/求解未做）")
 except TimeoutError:
     signal.alarm(0)
-    log("gröbner: 超时（90s） ⇒ 未闭；低次方程维数数据可复现（见上）")
+    log("gröbner: 超时（1800s） ⇒ 未闭；低次方程维数数据可复现（见上）")
 except Exception as e:
     signal.alarm(0)
     log(f"gröbner: 失败 {type(e).__name__}: {e}")
