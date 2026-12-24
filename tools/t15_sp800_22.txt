@@ -1,0 +1,195 @@
+Tests of Distinguishability from Random
+TEST: monobit_test
+  Ones count   = 551041
+  Zeroes count = 549759
+  PASS
+  P=0.22174741412682314
+TEST: frequency_within_block_test
+  n = 1100800
+  N = 99
+  M = 11119
+  PASS
+  P=0.3682695557056495
+TEST: runs_test
+  prop  0.5005823037790698
+  tau  0.0019062321291575585
+  vobs  551132.0
+  PASS
+  P=0.16247768056531234
+TEST: longest_run_ones_in_a_block_test
+  n = 1100800
+  K = 6
+  M = 10000
+  N = 75
+  chi_sq = 3.2022000970941225
+  PASS
+  P=0.7830741679266161
+TEST: binary_matrix_rank_test
+  Number of blocks 1075
+  Data bits used: 1100800
+  Data bits discarded: 0
+  Full Rank Count  =  301
+  Full Rank -1 Count =  646
+  Remainder Count =  128
+  Chi-Square =  3.009345526435153
+  PASS
+  P=0.22208995794536227
+TEST: dft_test
+  N0 = 522880.000000
+  N1 = 522866.000000
+  PASS
+  P=0.9025430380976126
+TEST: non_overlapping_template_matching_test
+  PASS
+  P=0.47426695083114456
+TEST: overlapping_template_matching_test
+  B =  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  m =  10
+  M =  1062
+  N =  968
+  K =  5
+  model =  [352, 179, 134, 97, 68, 135]
+  v[j] =   [582, 145, 95, 62, 31, 53]
+  chisq =  0.9926677855573623
+  PASS
+  P=0.9631550006656405
+TEST: maurers_universal_test
+  sum = 966580.3261804874
+  fn = 6.196941383540441
+  PASS
+  P=0.7933752986430711
+TEST: linear_complexity_test
+  M =  512
+  N =  2150
+  K =  6
+  chisq =  9.146359542543697
+  P =  0.16551268752439943
+  PASS
+  P=0.16551268752439943
+TEST: serial_test
+  psi_sq_m   =  23.946511627873406
+  psi_sq_mm1 =  12.566526162903756
+  psi_sq_mm2 =  4.93308866280131
+  delta1     =  11.37998546496965
+  delta2     =  3.7465479648672044
+  P1         =  0.18108402558557057
+  P2         =  0.44139202960379376
+  PASS
+P=0.18108402558557057
+P=0.44139202960379376
+TEST: approximate_entropy_test
+  n         =  1100800
+  m         =  3
+  Pattern 1 of 8, count = 137107
+  Pattern 2 of 8, count = 137086
+  Pattern 3 of 8, count = 137944
+  Pattern 4 of 8, count = 137622
+  Pattern 5 of 8, count = 137086
+  Pattern 6 of 8, count = 138480
+  Pattern 7 of 8, count = 137622
+  Pattern 8 of 8, count = 137853
+  phi(3)    = -4.382021
+  Pattern 1 of 16, count = 68724
+  Pattern 2 of 16, count = 68383
+  Pattern 3 of 16, count = 68620
+  Pattern 4 of 16, count = 68466
+  Pattern 5 of 16, count = 68564
+  Pattern 6 of 16, count = 69380
+  Pattern 7 of 16, count = 68570
+  Pattern 8 of 16, count = 69052
+  Pattern 9 of 16, count = 68383
+  Pattern 10 of 16, count = 68703
+  Pattern 11 of 16, count = 69324
+  Pattern 12 of 16, count = 69156
+  Pattern 13 of 16, count = 68522
+  Pattern 14 of 16, count = 69100
+  Pattern 15 of 16, count = 69052
+  Pattern 16 of 16, count = 68801
+  phi(3)    = -5.075163
+  AppEn(3)  = 0.693142
+  ChiSquare =  11.371631979574204
+  PASS
+  P=0.18151785389785555
+TEST: cumulative_sums_test
+PASS
+  PASS
+P=0.4156955521899004
+P=0.0827667311088991
+TEST: random_excursion_test
+J=684
+x = -4	chisq = 4.470796	p = 0.483800 
+x = -3	chisq = 4.206366	p = 0.520103 
+x = -2	chisq = 2.298717	p = 0.806455 
+x = -1	chisq = 4.586796	p = 0.468355 
+x = 1	chisq = 8.059880	p = 0.152966 
+x = 2	chisq = 3.780965	p = 0.581363 
+x = 3	chisq = 2.549327	p = 0.769049 
+x = 4	chisq = 4.035213	p = 0.544357 
+PASS
+  PASS
+P=0.48380030624774284
+P=0.520103080173615
+P=0.8064553317423713
+P=0.46835512402793467
+P=0.15296624815444906
+P=0.58136254365512
+P=0.7690486314262159
+P=0.5443573846282403
+TEST: random_excursion_variant_test
+J= 684
+x = -9	 count=467	p = 0.154748 
+x = -8	 count=480	p = 0.154417 
+x = -7	 count=488	p = 0.141631 
+x = -6	 count=508	p = 0.151361 
+x = -5	 count=532	p = 0.170728 
+x = -4	 count=528	p = 0.110900 
+x = -3	 count=540	p = 0.081659 
+x = -2	 count=602	p = 0.200545 
+x = -1	 count=640	p = 0.234194 
+x = 1	 count=702	p = 0.626496 
+x = 2	 count=694	p = 0.875956 
+x = 3	 count=725	p = 0.620076 
+x = 4	 count=737	p = 0.588090 
+x = 5	 count=759	p = 0.499090 
+x = 6	 count=758	p = 0.546347 
+x = 7	 count=712	p = 0.833696 
+x = 8	 count=681	p = 0.983291 
+x = 9	 count=670	p = 0.926854 
+PASS
+  PASS
+P=0.15474819530551132
+P=0.15441657470972844
+P=0.14163142145991295
+P=0.15136113519249142
+P=0.1707275551537214
+P=0.11089969192986258
+P=0.08165851558521556
+P=0.20054492166994672
+P=0.23419430487921455
+P=0.626496274346911
+P=0.8759560623018322
+P=0.6200763769824227
+P=0.5880896705909058
+P=0.4990897956072186
+P=0.5463470113335469
+P=0.8336963483966984
+P=0.9832913680672563
+P=0.9268539469980727
+
+SUMMARY
+-------
+monobit_test                             0.22174741412682314 PASS
+frequency_within_block_test              0.3682695557056495 PASS
+runs_test                                0.16247768056531234 PASS
+longest_run_ones_in_a_block_test         0.7830741679266161 PASS
+binary_matrix_rank_test                  0.22208995794536227 PASS
+dft_test                                 0.9025430380976126 PASS
+non_overlapping_template_matching_test   0.47426695083114456 PASS
+overlapping_template_matching_test       0.9631550006656405 PASS
+maurers_universal_test                   0.7933752986430711 PASS
+linear_complexity_test                   0.16551268752439943 PASS
+serial_test                              0.18108402558557057 PASS
+approximate_entropy_test                 0.18151785389785555 PASS
+cumulative_sums_test                     0.0827667311088991 PASS
+random_excursion_test                    0.15296624815444906 PASS
+random_excursion_variant_test            0.08165851558521556 PASS

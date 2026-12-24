@@ -546,6 +546,18 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 5 — T15 SP800-22 全套 + T16 更远轮
+
+**Added**
+- `tools/t15_sp800_22.py` / `docs/t15_sp800_22.txt`：SP 800-22 Rev1a 全 15 项（1,100,800 bit CTR keystream）→ **15/15 PASS**
+  （首次 1,000,000 bit 时 overlapping_template 报 “insufficient data 1,028,016 required”，补到 1.1 Mbit 后通过）
+- `tools/t16_further_rounds.py` / `docs/t16_further_rounds.txt`：
+  - 截断差分经验分布（100 对, δ=e0·01）R=2: {15:5,16:95}；R=3: {14:1,15:5,16:94}；R=4 同 R=3
+  - R=4 值级 1→1 蒙特卡洛 0/2000（未发现 trail，未证明不可能）
+  - 注：T12 的口径是「从第 1 轮 S 输入起算（INITIAL_P 之后）」
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
