@@ -8,7 +8,7 @@
 | pyapproxmc (ApproxMC) | pip ✅ | 60×2²=240 | 258s → 51×2¹²⁷ ≈ 2^132.7 |
 | sharpSAT-TD | 源码编译 ✅（去 -msse4.1/-mpclmul，补 sse2neon.h） | 239（0.0s） | 超时 600s |
 | sharpSAT (原版) | 编译失败（gcc13 narrowing） | — | — |
-| d4 | 编译失败（patoh libpatoh.a 为 x86 静态库） | — | — |
+| d4 | 源码编译 ✅（patoh 用桩替掉，无切分启发式）| 239 | 超时 600s |
 | pysdd / dd (BDD/SDD) | pip ✅（未用于计数） | — | — |
 
 结论：能跑起来的最强精确计数器（Ganak、SharpSAT-TD）在 R=3 上也超时；
