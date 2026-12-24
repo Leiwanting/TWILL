@@ -611,6 +611,16 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 12 — Java / Rust 参考实现（ports/）
+
+**Added**
+- `ports/java/TWILL.java`（JDK 内置 SHA-256/HMAC，无依赖）
+- `ports/rust/main.rs`（std only，自带 SHA-256 + HMAC）
+- `ports/README.md`、`ports/check_kat.sh`（双端 KAT 交叉校验：`ports KAT OK`）
+- 两端均通过全部 KAT（4 组分组 / CTR / AEAD sealed / open）+ `DEC OK` 往返
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
