@@ -629,6 +629,14 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 14 — ports 掩码 RNG 默认改 CSPRNG（与 Python 一致）
+
+- Java：`encryptBlockMasked(pt,key,d)` 默认 `java.security.SecureRandom`（同 Python secrets.SystemRandom 口径）
+- Rust：`Rng::os()` 读 `/dev/urandom` 为默认；测试可显式传 xorshift
+- 测试行 `MASKED_CSPRNG OK`（两端一致）；check_kat.sh → `ports KAT OK`
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |

@@ -802,13 +802,28 @@ fn ctr_stream(key: &[u8; 32], nonce: &[u8; 12], nblocks: usize, s0: &[u8; 256], 
 
 
 // ------------------------------------------------------------------ masked (ISW)
-struct Rng { s: u64 }
+enum Rng { Os(std::fs::File), Xor(u64) }
 impl Rng {
-    fn new(seed: u64) -> Self { Rng { s: seed | 1 } }
+    /// 默认：OS 随机源（/dev/urandom），与 Python secrets.SystemRandom 同口径。
+    fn os() -> Self {
+        Rng::Os(std::fs::File::open("/dev/urandom").expect("open /dev/urandom"))
+    }
+    /// 可复现测试用的 xorshift64（**不是** CSPRNG）。
+    fn xorshift(seed: u64) -> Self { Rng::Xor(seed | 1) }
     fn next_u64(&mut self) -> u64 {
-        let mut x = self.s;
-        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-        self.s = x; x
+        match self {
+            Rng::Os(f) => {
+                use std::io::Read;
+                let mut b = [0u8; 8];
+                f.read_exact(&mut b).expect("read /dev/urandom");
+                u64::from_le_bytes(b)
+            }
+            Rng::Xor(s) => {
+                let mut x = *s;
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                *s = x; x
+            }
+        }
     }
     fn byte(&mut self) -> u8 { (self.next_u64() >> 32) as u8 }
     fn bit(&mut self) -> u8 { ((self.next_u64() >> 32) as u8) & 1 }
@@ -901,12 +916,11 @@ fn permute_masked(st: &Vec<Vec<u8>>, r: usize, ctx: &Ctx, tb: &Tables, n: usize)
     out
 }
 
-fn encrypt_block_masked(pt: &[u8; 16], key: &[u8; 32], d: usize, seed: u64, s0: &[u8; 256], s1: &[u8; 256], latin: &[[[u8; 4]; 4]], tb: &Tables) -> [u8; 16] {
+fn encrypt_block_masked(pt: &[u8; 16], key: &[u8; 32], d: usize, rng: &mut Rng, s0: &[u8; 256], s1: &[u8; 256], latin: &[[[u8; 4]; 4]], tb: &Tables) -> [u8; 16] {
     let rk = key_schedule(key, s0, s1);
     let ctx = dyn_ctx(rk, latin);
-    let mut rng = Rng::new(seed);
     let n = d + 1;
-    let mut st: Vec<Vec<u8>> = (0..16).map(|i| isw_share(&mut rng, d, pt[i])).collect();
+    let mut st: Vec<Vec<u8>> = (0..16).map(|i| isw_share(rng, d, pt[i])).collect();
     for i in 0..16 { st[i][0] ^= ctx.rk[0][i]; }
     st = permute_masked(&st, 0, &ctx, tb, n);
     let mut anfs = Vec::new();
@@ -921,7 +935,7 @@ fn encrypt_block_masked(pt: &[u8; 16], key: &[u8; 32], d: usize, seed: u64, s0: 
             for k in 0..8 {
                 for q in 0..n { x[k][q] = (st[i][q] >> k) & 1; }
             }
-            let y = eval_anf(&mut rng, &anfs[r - 1][t], &x, n);
+            let y = eval_anf(rng, &anfs[r - 1][t], &x, n);
             let mut sh = vec![0u8; n];
             for q in 0..n {
                 let mut v = 0u8;
@@ -964,8 +978,12 @@ fn main() {
     println!("KAT {}", to_hex(&encrypt_block(&pt3, &k3, &s0, &s1, &latin, &tb)));
     let c1 = encrypt_block(&pt1, &k1, &s0, &s1, &latin, &tb);
     println!("DEC {}", if decrypt_block(&c1, &k1, &s0, &s1, &latin, &tb) == pt1 { "OK" } else { "FAIL" });
-    println!("MASKED1 {}", if encrypt_block_masked(&pt1, &k1, 1, 1, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
-    println!("MASKED2 {}", if encrypt_block_masked(&pt1, &k1, 2, 2, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
+    let mut rng1 = Rng::xorshift(1);
+    println!("MASKED1 {}", if encrypt_block_masked(&pt1, &k1, 1, &mut rng1, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
+    let mut rng2 = Rng::xorshift(2);
+    println!("MASKED2 {}", if encrypt_block_masked(&pt1, &k1, 2, &mut rng2, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
+    let mut rngos = Rng::os();
+    println!("MASKED_CSPRNG {}", if encrypt_block_masked(&pt1, &k1, 1, &mut rngos, &s0, &s1, &latin, &tb) == c1 { "OK" } else { "FAIL" });
     let mut nonce = [0u8; 12];
     nonce.copy_from_slice(&hex_to_vec("00112233445566778899AABB"));
     println!("CTR {}", to_hex(&ctr_stream(&k1, &nonce, 2, &s0, &s1, &latin, &tb)));

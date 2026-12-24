@@ -20,8 +20,9 @@ Also ported (same as Python default):
 - **ISW masked path**: `encryptBlockMasked(pt, key, d, rng)` / 
   `encrypt_block_masked(.., d, seed, ..)` — d-th order Boolean masking with
   ANF evaluation of the dynamic S-boxes; `MASKED1 OK` / `MASKED2 OK` for d=1,2.
-  (The demo RNGs — `java.util.Random` / xorshift64 — are **not** CSPRNGs; use
-  `SecureRandom` / an OS RNG for real masking.)
+  Default RNG is a CSPRNG: Java `java.security.SecureRandom`, Rust
+  `/dev/urandom` (`Rng::os()`).  For reproducible tests a deterministic
+  xorshift / `java.util.Random` can be passed explicitly (not CSPRNG).
 
 KAT output (same for both):
 

@@ -84,6 +84,7 @@ public final class TWILL {
         byte[] mc = encryptBlock(mp, k1);
         System.out.println("MASKED1 " + (Arrays.equals(encryptBlockMasked(mp, k1, 1, new java.util.Random(1)), mc) ? "OK" : "FAIL"));
         System.out.println("MASKED2 " + (Arrays.equals(encryptBlockMasked(mp, k1, 2, new java.util.Random(2)), mc) ? "OK" : "FAIL"));
+        System.out.println("MASKED_CSPRNG " + (Arrays.equals(encryptBlockMasked(mp, k1, 1), mc) ? "OK" : "FAIL"));
     }
 
     // ------------------------------------------------------------------ GF(2^8)
@@ -621,6 +622,11 @@ public final class TWILL {
                 for (int q = 0; q < n; q++) out[i][q] ^= m & o[p][q];
             }
         return out;
+    }
+
+    /** d 阶 ISW 掩码加密（默认 RNG = java.security.SecureRandom，同 Python secrets.SystemRandom 口径）。 */
+    public static byte[] encryptBlockMasked(byte[] pt, byte[] key, int d) throws Exception {
+        return encryptBlockMasked(pt, key, d, new java.security.SecureRandom());
     }
 
     /** d 阶 ISW 掩码加密（与 encryptBlock 输出逐字节等价）。 */
