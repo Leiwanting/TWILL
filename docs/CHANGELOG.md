@@ -594,6 +594,15 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 10 — T23 #SAT 计数器对比（Ganak / SharpSAT-TD / d4）
+
+- `docs/T23_counters.md`
+- sharpSAT-TD 源码编译成功（aarch64 需去掉 -msse4.1/-mpclmul 并补 sse2neon.h）；R=2 = 239，R=3 600s 超时
+- d4 被 x86 版 patoh 静态库卡住；原版 sharpSAT gcc13 编译失败
+- 结论：R=3 已卡，R=16 仍 open
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
