@@ -537,6 +537,14 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 4 — T14 Gröbner 基尝试
+
+**Added**
+- `tools/t14_groebner.py` / `docs/t14_groebner.txt`（sympy 1.14, GF(2)）
+- deg≤2 隐式方程 39 条已构造；`sympy.groebner`（grevlex, modulus=2）90s 超时 ⇒ **未闭**（如实记录）
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
