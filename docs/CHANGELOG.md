@@ -502,6 +502,22 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 — T10 补充攻击面扫描
+
+**Added**
+- `tools/t10_extra_survey.py` + `docs/t10_extra_survey.txt` + `docs/T10_attack_surface_status.md`
+- 覆盖：弱密钥/不动点/短周期/等效密钥、BCT（Boomerang）、低次隐式方程、ANF 次数与减轮立方攻击、SP800-22 子集、恒时静态+dudect-lite、掩码份额分布、DFA 逐轮检出矩阵、lru_cache 时间面、模糊/属性测试、边界测试。
+
+**实测（摘）**
+- BCT_max = 6；低次隐式方程 deg≤2: 39 / deg≤3: 471
+- 立方攻击 R=2/3：常值 superpoly 0/30
+- SP800-22 子集全部通过（ApEn p=0.0265，7 项中 1 项 <0.05）
+- dudect-lite Welch t = −1.12；`open_` 已用 `hmac.compare_digest`
+- DFA 检出：轮 14/15/16 20/20，轮 1..13 0/20
+- lru_cache 冷 12.9 ms vs 命中 0.57 µs
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |
