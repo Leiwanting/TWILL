@@ -2,7 +2,7 @@
 
 ## Title
 
-TWILL: A 128-bit Block Cipher with Key-Dependent Round S-boxes and Dynamic Linear Layers
+TWILL: A Wide-Trail SPN with Key-Dependent Round Functions
 
 ## Authors
 
@@ -11,7 +11,7 @@ GitHub: https://github.com/Leiwanting — Gitee: https://gitee.com/laevataina
 
 ## Abstract (plain text, 可粘贴)
 
-We describe TWILL, a 128-bit block cipher with a 256-bit key and 16 rounds, constructed as a byte-oriented substitution-permutation network over GF(2^8) (polynomial 0x11D). Every round uses two key-dependent 8-bit S-boxes derived from the round keys via HMAC-SHA256 and SHA-256. Each dynamic S-box is affine-equivalent to the inversion map, and therefore all of them reach the optimal 8-bit differential and linear bounds DDT_max = 4, LAT_max = 16. The linear layer combines a 16x16 Cauchy MDS matrix of branch number 17 (the maximum for a 16-byte state) with a per-round key-dependent byte permutation chosen from the 576 Latin squares of order 4 and a key-dependent post-permutation. The key schedule is non-linear (S-box based, STIR=6) and folds the full 256-bit schedule state into each 128-bit round key. An AEAD mode combines a synthetic IV tag (HMAC-SHA256, 128 bits) with counter-mode encryption. A MILP search certifies a 16-round single-trail bound of 2^-816 for both differential and linear trails (136 active S-boxes, gap 0). We give the full specification, test vectors, a constant-time-oriented Python reference implementation with bitsliced and masked back-ends, and we discuss limitations: the trail bounds are necessary conditions rather than proofs, no third-party cryptanalysis has been performed, and the design is experimental. TWILL is an open research/educational project developed with AI assistance.
+We describe TWILL, a 128-bit block cipher with a 256-bit key and 16 rounds whose round functions are key-dependent: two S-boxes per round and a per-round byte permutation are derived from the round keys via HMAC-SHA256 and SHA-256, while every S-box stays affine-equivalent to the inversion map (DDT_max = 4, LAT_max = 16) and the linear layer (16x16 Cauchy MDS, branch number 17, plus a permutation from the 576 Latin squares of order 4 and a post-permutation) reaches the maximum branch number for a 16-byte state. We report a systematic security evaluation: a MILP single-trail bound of 2^-816 for both differential and linear trails (136 active S-boxes, gap 0), branch number 17, integral properties, boomerang uniformity 6, algebraic degree 7, 39 quadratic implicit equations and a 184-element Groebner basis for the S-box graph, and exact impossible-differential results for reduced rounds. We give the full specification, KAT vectors, and four reference implementations (Python, Java, Rust, C) that agree on all tests, with constant-time and ISW-masked paths. The 16-round characteristic-cluster signed sum remains open.
 
 ## Keywords
 
