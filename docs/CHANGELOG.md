@@ -637,6 +637,16 @@ DFA（2 故障恢复 `rk[R]`）不防；`open_` 的 tag 比较 8 次重复中显
 
 ---
 
+## v0.13.0.0 增补 15 — C 端口（Linux x86_64）
+
+**Added**
+- `ports/c/twill.c`：单文件 C99 端口（仅 libc；自带 SHA-256/HMAC）
+  - 恒时默认路径（ct_lookup / gf_mul_ct）+ ISW 掩码（/dev/urandom）
+  - 交叉编译：`x86_64-linux-gnu-gcc -O2 -static`，qemu-x86_64 下全 KAT 一致
+- `ports/check_kat.sh` 扩为四端（Python/Java/Rust/C）→ `ports KAT OK`
+
+---
+
 ## 数值演进总表
 
 | 版本 | 分组/密钥/轮数 | P 层 | 分支数 | 掩码门数 | 安全边界（单 trail 口径） | C 吞吐 |

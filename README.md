@@ -154,13 +154,14 @@ KAT 已与 Python 端分叉，**禁止跨语言对拍结论**。
 - [`paper/TWILL_v0.13.0.0_preprint.pdf`](paper/TWILL_v0.13.0.0_preprint.pdf) — v0.13.0.0 设计说明（英文，8 页，ePrint 投稿草稿）
 - 源文件 `paper/TWILL_v0.13.0.0_preprint.tex`；投稿信息 `paper/EPRINT_SUBMISSION.md`
 
-## 多语言实现（三端同步）
+## 多语言实现（四端同步）
 
 | 语言 | 文件 | 依赖 |
 |---|---|---|
 | Python（主实现）| `src/twill.py` | numpy（恒时/掩码路径在 Python）|
 | Java | `ports/java/TWILL.java` | JDK 内置（MessageDigest/Mac）|
 | Rust | `ports/rust/main.rs` | 仅 std（自带 SHA-256/HMAC）|
+| C（Linux x86_64）| `ports/c/twill.c` | 仅 libc（x86_64：`x86_64-linux-gnu-gcc -O2 -static`）|
 
-三端 KAT 完全一致（`ports/check_kat.sh` → `ports KAT OK`）。
+四端 KAT 完全一致（`ports/check_kat.sh` → `ports KAT OK`）。
 详见 [`ports/README.md`](ports/README.md)。

@@ -7,8 +7,9 @@ Reference ports of TWILL v0.13.0.0, byte-for-byte compatible with the Python ref
 |---|---|---|---|
 | `java/TWILL.java` | Java 17+ | none (JDK: MessageDigest, Mac) | `javac TWILL.java && java TWILL kat` |
 | `rust/main.rs` | Rust 1.75+ | std only (own SHA-256 / HMAC) | `rustc -O main.rs -o twill_rs && ./twill_rs kat` |
+| `c/twill.c` | C99, Linux x86_64 (or native) | libc only | `cc -O2 twill.c -o twill && ./twill kat`（x86_64: `x86_64-linux-gnu-gcc -O2 -static twill.c -o twill_x86_64`，qemu-x86_64 验证）|
 
-Both ports implement: key schedule (STIR=6, fold), dynamic S-boxes
+All ports implement: key schedule (STIR=6, fold), dynamic S-boxes
 (HMAC-SHA256 -> SHA-256 -> affine(inv)), dynamic P-box (576 Latin squares) +
 post-permutation, 16x16 Cauchy MDS, SIV+CTR AEAD.  Decryption is included
 (`DEC OK` printed).
@@ -21,8 +22,16 @@ Also ported (same as Python default):
   `encrypt_block_masked(.., d, seed, ..)` — d-th order Boolean masking with
   ANF evaluation of the dynamic S-boxes; `MASKED1 OK` / `MASKED2 OK` for d=1,2.
   Default RNG is a CSPRNG: Java `java.security.SecureRandom`, Rust
-  `/dev/urandom` (`Rng::os()`).  For reproducible tests a deterministic
-  xorshift / `java.util.Random` can be passed explicitly (not CSPRNG).
+  `/dev/urandom` (`Rng::os()`), C `/dev/urandom`.  For reproducible tests a
+  deterministic xorshift / `java.util.Random` can be passed explicitly (not
+  CSPRNG).
+
+C port cross-compile for Linux x86_64 (tested under qemu-x86_64):
+
+```
+x86_64-linux-gnu-gcc -O2 -static c/twill.c -o twill_x86_64
+qemu-x86_64 ./twill_x86_64
+```
 
 KAT output (same for both):
 
